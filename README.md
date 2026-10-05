@@ -1,3 +1,41 @@
 # Allogaia — The Game
 
-Browser client for the Allogaia epistolary agent game (Phaser 4 + TypeScript + Vite).
+Browser client for the Allogaia epistolary agent game. **Phaser 4 + TypeScript + Vite.** Unity was dropped on 2026-10-04 (NOR-491); design and decisions live in [`allogaia-docs`](https://github.com/North-Metro-Tech/allogaia-docs), task state in Linear (project *Allogaia — Core Game*).
+
+## Current state: NOR-491 runtime prototype
+
+One agent sprite, one interactable (the STA HQ Mission Terminal), a typed capability API and a swappable brain.
+
+```
+brain (untrusted) ──unknown──▶ CapabilityApi ──Action──▶ World ──WorldEvent──▶ HqScene (Phaser)
+      ▲                         parse + cap                rules                 render only
+      └──────────── Perception (ids and enums only) ◀───────┘
+```
+
+| Path | Role |
+|---|---|
+| `src/world/` | Headless world model and the closed vocabulary. No Phaser import, so it can run server-side as the authority. |
+| `src/capability/api.ts` | The agent's only door. Rebuilds brain output as a typed `Action`, drops extra fields, enforces the action budget (stand-in for the spend cap). |
+| `src/brain/` | `Brain` interface plus `stub` (deterministic), `rogue` (red-team output) and `remote` (server-side model over HTTP). |
+| `src/agent/loop.ts` | perceive → decide → act, with a timeout. Records brain latency for the NOR-491 measurements. |
+| `src/scene/HqScene.ts` | Presentation only. Reads events, decides nothing. |
+
+Pinned: `phaser@4.2.1`.
+
+## Run
+
+```bash
+npm install
+npm run dev          # http://localhost:5173/?brain=stub   (also: rogue, remote)
+npm test
+npm run build
+```
+
+In the browser: `1`/`2`/`3` swap brains live, `r` resets the world.
+
+`?brain=remote` posts `{ perception }` to `VITE_BRAIN_URL` (see `.env.example`) and expects `{ action }` back. No server ships in this repo yet, so without one it logs `brain-error` and the world stays put.
+
+## Not done yet (NOR-491)
+
+* In-browser model brain (WebLLM / transformers.js / wllama) and the size, load time, memory, tokens/sec and WebGPU measurements on a mid-range laptop and a phone. These need real hardware.
+* Server-side brain endpoint (ElizaOS or a thin model call).
