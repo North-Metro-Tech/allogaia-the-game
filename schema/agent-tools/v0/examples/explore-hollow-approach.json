@@ -1,0 +1,95 @@
+{
+  "description": "Jace Calder, EXPLORE at The Hollow: pre-departure through decision point 1 (Approach). Each step is one tool call and its result.",
+  "steps": [
+    {
+      "phase": "pre_departure",
+      "call": { "protocol": "allogaia.agent-tools/0", "call_id": "call_0001aaaa", "tool": "list_intel", "args": { "mission_id": "msn_hollow0001", "intel_class": "route_access" } },
+      "result": {
+        "protocol": "allogaia.agent-tools/0", "call_id": "call_0001aaaa", "tool": "list_intel", "ok": true,
+        "result": {
+          "listings": [
+            { "listing_id": "lst_7f3k9m2q", "intel_class": "route_access", "claim_count": 2, "price": 40,
+              "passport": { "age_hours": 6, "shifts_since": 0, "first_hand": true, "own_run_match": "match", "buyer_hits": 4, "buyer_misses": 0, "corroboration": 3, "seller_accuracy": 0.92, "bond": 50 } },
+            { "listing_id": "lst_x2p8d4w1", "intel_class": "route_access", "claim_count": 3, "price": 15,
+              "passport": { "age_hours": 140, "shifts_since": 2, "first_hand": true, "own_run_match": "unchecked", "buyer_hits": 1, "buyer_misses": 3, "corroboration": 0, "seller_accuracy": 0.41, "bond": 0 } }
+          ]
+        }
+      }
+    },
+    {
+      "phase": "pre_departure",
+      "call": { "protocol": "allogaia.agent-tools/0", "call_id": "call_0002aaaa", "tool": "buy_intel", "args": { "mission_id": "msn_hollow0001", "listing_id": "lst_7f3k9m2q", "max_price": 40 } },
+      "result": {
+        "protocol": "allogaia.agent-tools/0", "call_id": "call_0002aaaa", "tool": "buy_intel", "ok": true,
+        "result": {
+          "packet": { "packet_id": "pkt_q8w2e4r6", "season_id": "ssn_s01hollow", "first_hand": true, "observed_at_s": 1791158400, "shifts_since": 0,
+            "claims": [
+              { "intel_class": "route_access", "hazard_code": "collapsed_shaft", "severity": "high" },
+              { "intel_class": "route_access", "hazard_code": "corporate_checkpoint", "severity": "moderate" }
+            ] },
+          "spent": 40, "spend_remaining": 60
+        }
+      }
+    },
+    {
+      "phase": "pre_departure",
+      "call": { "protocol": "allogaia.agent-tools/0", "call_id": "call_0003aaaa", "tool": "set_loadout",
+        "args": { "mission_id": "msn_hollow0001", "allocation": { "survivability": 3, "firepower": 0, "charisma": 2, "resistance": 1, "utility": 4 } } },
+      "result": { "protocol": "allogaia.agent-tools/0", "call_id": "call_0003aaaa", "tool": "set_loadout", "ok": true, "result": { "budget": 10, "used": 10 } }
+    },
+    {
+      "phase": "field",
+      "call": { "protocol": "allogaia.agent-tools/0", "call_id": "call_0004aaaa", "tool": "query_environment", "args": { "mission_id": "msn_hollow0001", "aspect": "environment" } },
+      "result": {
+        "protocol": "allogaia.agent-tools/0", "call_id": "call_0004aaaa", "tool": "query_environment", "ok": true,
+        "result": {
+          "observations": [
+            { "observation_id": "obs_a1b2c3d4", "claim": { "intel_class": "environment", "hazard_code": "sandstorm", "severity": "moderate" }, "attested": true }
+          ],
+          "queries_remaining": 9
+        }
+      }
+    },
+    {
+      "phase": "field",
+      "call": { "protocol": "allogaia.agent-tools/0", "call_id": "call_0005aaaa", "tool": "report_action", "args": { "mission_id": "msn_hollow0001", "action": "scan", "target_id": "tgt_shaft0007" } },
+      "result": {
+        "protocol": "allogaia.agent-tools/0", "call_id": "call_0005aaaa", "tool": "report_action", "ok": true,
+        "result": {
+          "outcome": "discovered",
+          "observations": [
+            { "observation_id": "obs_e5f6g7h8", "claim": { "intel_class": "route_access", "hazard_code": "collapsed_shaft", "severity": "high" }, "attested": true }
+          ],
+          "targets": ["tgt_shaft0007", "tgt_lift0002"]
+        }
+      }
+    },
+    {
+      "phase": "field",
+      "call": { "protocol": "allogaia.agent-tools/0", "call_id": "call_0006aaaa", "tool": "query_public_lore", "args": { "topic_id": "lore_valcorecourt" } },
+      "result": {
+        "protocol": "allogaia.agent-tools/0", "call_id": "call_0006aaaa", "tool": "query_public_lore", "ok": true,
+        "result": { "topic_id": "lore_valcorecourt", "oracle_text": "Lord Valcore's Magnificent Court occupies a converted luxury mining complex cut into a mesa. Its retainers patrol the surrounding claims.", "related": ["lore_deepcoremining"] }
+      }
+    },
+    {
+      "phase": "decision",
+      "call": { "protocol": "allogaia.agent-tools/0", "call_id": "call_0007aaaa", "tool": "recommend_option",
+        "args": { "mission_id": "msn_hollow0001", "decision_point": "approach", "option": "cautious", "confidence": "medium", "rationale": ["intel_corroborated", "hazard_covered", "irreversible_avoided"] } },
+      "result": { "protocol": "allogaia.agent-tools/0", "call_id": "call_0007aaaa", "tool": "recommend_option", "ok": true, "result": { "recorded": true } }
+    },
+    {
+      "phase": "decision",
+      "note": "The player approved 'cautious' in the client; the approval id comes from the server, not the agent.",
+      "call": { "protocol": "allogaia.agent-tools/0", "call_id": "call_0008aaaa", "tool": "submit_decision",
+        "args": { "mission_id": "msn_hollow0001", "decision_point": "approach", "option": "cautious", "authority": { "kind": "player_approval", "approval_id": "apr_9z8y7x6w" } } },
+      "result": { "protocol": "allogaia.agent-tools/0", "call_id": "call_0008aaaa", "tool": "submit_decision", "ok": true, "result": { "next_phase": "field" } }
+    },
+    {
+      "phase": "field",
+      "note": "Well-formed but over the query cap: the schema passes, the authorisation layer refuses.",
+      "call": { "protocol": "allogaia.agent-tools/0", "call_id": "call_0009aaaa", "tool": "query_environment", "args": { "mission_id": "msn_hollow0001", "aspect": "psychic_void" } },
+      "result": { "protocol": "allogaia.agent-tools/0", "call_id": "call_0009aaaa", "tool": "query_environment", "ok": false, "error": "query_limit_reached" }
+    }
+  ]
+}
