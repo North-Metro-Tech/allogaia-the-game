@@ -21,7 +21,7 @@ The contract between a player's agent and the oracle (NOR-497, ADR-CG-013). Prot
 | `report_action` | Field | Delegated |
 | `query_public_lore` | Any | Delegated |
 | `recommend_option` | Decision | Advisory only |
-| `submit_decision` | Decision | Relays a player approval or a pre-authorised Low-risk default; the agent cannot mint either |
+| `submit_decision` | Decision | Relays a single-use player approval. Pre-authorised defaults are applied by the server when the hold expires, and an agent relaying one early is refused |
 | `raise_uncertainty` | Any | Uncertainty: the agent stops and asks |
 | `draft_intel_listing` | Debrief | Draft only; publishing is reserved |
 
@@ -35,7 +35,7 @@ The contract between a player's agent and the oracle (NOR-497, ADR-CG-013). Prot
 
 ## What the schema does not check
 
-These are checked by the VITRUVIUS authorisation layer (NOR-498), against session state:
+These are checked by the VITRUVIUS authorisation layer (NOR-498, `src/authz/`), against session state:
 * whether an id exists and belongs to this player's session
 * the phase
 * the query cap
