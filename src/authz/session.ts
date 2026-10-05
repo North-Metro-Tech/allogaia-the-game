@@ -6,9 +6,8 @@ import type { DECISION_OPTIONS, DECISION_POINTS } from '../protocol/vocab';
  * listing it was shown, a target the oracle offered, an approval the player
  * gave. An id the session never issued is denied, whoever it belongs to.
  *
- * In-memory for v0. Counters (queries, calls, spend) should be rebuilt from
- * the DM response log (NOR-499) once it exists, so a restart cannot reset
- * a cap.
+ * Held in memory, and rebuilt from the DM response log on restart
+ * (`DmLog.rebuildGrant`, NOR-499), so a restart cannot reset a cap.
  */
 
 type Point = (typeof DECISION_POINTS)[number];
@@ -44,6 +43,8 @@ export interface MissionGrant {
 export interface Session {
   session_id: string;
   player_id: string;
+  /** The player's agent (Jace in Phase 1). Every oracle answer is logged against it. */
+  agent_id: string;
   /** Public-lore clearance. Topics above it are denied. */
   clearance: number;
   missions: Map<string, MissionGrant>;

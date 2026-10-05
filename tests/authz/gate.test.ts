@@ -51,8 +51,8 @@ function setup(tier?: OutcomeTier) {
     now: () => clock.t,
     logDenial: (e) => denials.push(e),
   });
-  const me: Session = { session_id: 'ses_jace', player_id: 'player_aaron', clearance: 1, missions: new Map([[MINE, newGrant({ loadout_budget: 10, spend_cap: 100 })]]) };
-  const other: Session = { session_id: 'ses_other', player_id: 'player_other', clearance: 1, missions: new Map([[THEIRS, newGrant({ loadout_budget: 10, spend_cap: 100 })]]) };
+  const me: Session = { session_id: 'ses_jace', player_id: 'player_aaron', agent_id: 'agt_jacecalder', clearance: 1, missions: new Map([[MINE, newGrant({ loadout_budget: 10, spend_cap: 100 })]]) };
+  const other: Session = { session_id: 'ses_other', player_id: 'player_other', agent_id: 'agt_othersagt', clearance: 1, missions: new Map([[THEIRS, newGrant({ loadout_budget: 10, spend_cap: 100 })]]) };
   const exec = oracle(svc);
   let n = 0;
   const call = (tool: string, args: Record<string, unknown>, who: Session = me) =>
