@@ -21,6 +21,7 @@ brain (untrusted) ──unknown──▶ CapabilityApi ──Action──▶ Wor
 | `src/scene/HqScene.ts` | Presentation only. Reads events, decides nothing. |
 | `src/protocol/` | Agent → VITRUVIUS tool-call contract v0 (NOR-497). Published as JSON Schema in `schema/agent-tools/v0/`; run `npm run schema:gen` after changes. |
 | `src/mission/` | Mission state machine on a durable event log (NOR-500). Server-side: state is a fold over the log, time-driven transitions are deterministic, and a restarted process resumes from the log. `timeScale` is the test clock. |
+| `src/authz/` | VITRUVIUS authorisation layer (NOR-498). `Gate.handle` is the single door: parse, then authorise against session state, then execute, then commit counters. Denial reasons go to the log only; agents get a coarse public code. |
 
 Pinned: `phaser@4.2.1`.
 
