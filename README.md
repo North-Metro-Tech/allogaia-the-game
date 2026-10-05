@@ -19,6 +19,7 @@ brain (untrusted) ──unknown──▶ CapabilityApi ──Action──▶ Wor
 | `src/brain/` | `Brain` interface plus `stub` (deterministic), `rogue` (red-team output) and `remote` (server-side model over HTTP). |
 | `src/agent/loop.ts` | perceive → decide → act, with a timeout. Records brain latency for the NOR-491 measurements. |
 | `src/scene/HqScene.ts` | Presentation only. Reads events, decides nothing. |
+| `src/protocol/` | Agent → VITRUVIUS tool-call contract v0 (NOR-497). Published as JSON Schema in `schema/agent-tools/v0/`; run `npm run schema:gen` after changes. |
 
 Pinned: `phaser@4.2.1`.
 
