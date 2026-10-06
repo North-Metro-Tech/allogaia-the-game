@@ -1,9 +1,8 @@
 import { conditionsAt, HELIOS_DAY_MS, type Season } from '../../content/calendar';
 import { encounter, loot, matches } from '../../content/dm';
 import { edgeBetween, neighbours, type WorldT } from '../../content/world';
-import type { OutcomeTier } from '../events';
-import { MissionError } from '../machine';
-import type { BranchT, ItemsT, NewRouteEvent, RouteAuthorityT, RouteEventT, StandingOrdersT } from './events';
+import { MissionError } from '../errors';
+import type { BranchT, ItemsT, OutcomeTier, NewRouteEvent, RouteAuthorityT, RouteEventT, StandingOrdersT } from './events';
 
 /**
  * Route mission state machine (NOR-542; seasonal spec §5).
@@ -66,6 +65,8 @@ export interface RouteState {
   /** Counters still in the pack, by recipe. */
   kit: Record<string, number>;
   loot: Record<string, number>;
+  /** Hazards this run met, where and under which conditions: attested by the log, so listable (seasonal spec §7). */
+  met: { node: string; time_of_day: string; weather: string; intel_class: string; hazard_code: string }[];
   outcome: { reason: string; tier: OutcomeTier; seed: string } | null;
 }
 
@@ -104,6 +105,7 @@ export function fold(events: readonly RouteEventT[], world: WorldT): RouteState 
     arrive_at: null,
     kit: first.kit,
     loot: {},
+    met: [],
     outcome: null,
   };
   for (const e of rest) s = apply(s, e);
@@ -130,6 +132,9 @@ export function apply(s: RouteState, e: RouteEventT): RouteState {
         arrive_at: null,
         kit: e.counter_used ? add(s.kit, { [e.counter_used]: -1 }) : s.kit,
         loot: add(s.loot, e.loot),
+        met: e.encounter
+          ? [...s.met, { node: e.node, time_of_day: e.conditions.time_of_day, weather: e.conditions.weather, intel_class: e.encounter.intel_class, hazard_code: e.encounter.hazard_code }]
+          : s.met,
       };
     case 'checkpoint_opened':
       if (s.status !== 'arrived' || e.node !== s.node) throw illegal();

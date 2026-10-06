@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadWorld, type WorldT } from '../../src/content/world';
-import type { MissionError } from '../../src/mission/machine';
+import type { MissionError } from '../../src/mission/errors';
 import { FileEventStore, MemoryEventStore } from '../../src/mission/store';
 import { CRAFTS_PER_PREP, STASH_CAP, STASH_KEY, StashEvent, StashService, type NewStashEvent, type StashEventT } from '../../src/stash/stash';
 

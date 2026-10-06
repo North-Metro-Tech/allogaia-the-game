@@ -1,14 +1,16 @@
 import { z } from 'zod';
 import { PLANETARY_SEASONS, TIMES_OF_DAY, WEATHER } from '../../content/calendar';
 import { MaterialId, NodeId, RecipeId } from '../../content/world';
-import { Ids } from '../../protocol/agentTools';
+import { Ids } from '../../protocol/ids';
 import { INTEL_CLASSES, LOADOUT_AXES, LOADOUT_AXIS_MAX, SEVERITIES } from '../../protocol/vocab';
-import { OUTCOME_TIERS } from '../events';
 
 /**
  * Route mission event log (NOR-542; seasonal spec §5). Same rules as the
  * v0 log: events are the only source of truth, parsed on read.
  */
+
+export const OUTCOME_TIERS = ['critical_success', 'success', 'partial_success', 'failure', 'critical_failure'] as const;
+export type OutcomeTier = (typeof OUTCOME_TIERS)[number];
 
 const at = z.int().min(0);
 const base = { seq: z.int().min(1), mission_id: Ids.mission, at };

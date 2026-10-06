@@ -63,7 +63,7 @@
                             "minimum": 0,
                             "maximum": 100000
                           },
-                          "shifts_since": {
+                          "stages_since": {
                             "type": "integer",
                             "minimum": 0,
                             "maximum": 1000
@@ -107,7 +107,7 @@
                         },
                         "required": [
                           "age_hours",
-                          "shifts_since",
+                          "stages_since",
                           "first_hand",
                           "own_run_match",
                           "buyer_hits",
@@ -186,7 +186,7 @@
                       "minimum": 0,
                       "maximum": 9007199254740991
                     },
-                    "shifts_since": {
+                    "stages_since": {
                       "type": "integer",
                       "minimum": 0,
                       "maximum": 1000
@@ -200,169 +200,208 @@
                           {
                             "type": "object",
                             "properties": {
-                              "intel_class": {
+                              "kind": {
                                 "type": "string",
-                                "const": "environment"
+                                "const": "observation"
                               },
-                              "hazard_code": {
+                              "node_id": {
+                                "type": "string",
+                                "pattern": "^node_[a-z0-9_]{2,40}$"
+                              },
+                              "time_of_day": {
                                 "type": "string",
                                 "enum": [
-                                  "sandstorm",
-                                  "thin_atmosphere",
-                                  "thermal_extreme",
-                                  "seismic_tremor",
-                                  "toxic_dust"
+                                  "day",
+                                  "night"
                                 ]
                               },
-                              "severity": {
+                              "weather": {
                                 "type": "string",
                                 "enum": [
-                                  "none",
-                                  "low",
-                                  "moderate",
-                                  "high",
-                                  "lethal"
+                                  "clear",
+                                  "solar_storm"
+                                ]
+                              },
+                              "claim": {
+                                "oneOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "intel_class": {
+                                        "type": "string",
+                                        "const": "environment"
+                                      },
+                                      "hazard_code": {
+                                        "type": "string",
+                                        "enum": [
+                                          "sandstorm",
+                                          "thin_atmosphere",
+                                          "thermal_extreme",
+                                          "seismic_tremor",
+                                          "toxic_dust"
+                                        ]
+                                      },
+                                      "severity": {
+                                        "type": "string",
+                                        "enum": [
+                                          "none",
+                                          "low",
+                                          "moderate",
+                                          "high",
+                                          "lethal"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "intel_class",
+                                      "hazard_code",
+                                      "severity"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "intel_class": {
+                                        "type": "string",
+                                        "const": "fauna_flora"
+                                      },
+                                      "hazard_code": {
+                                        "type": "string",
+                                        "enum": [
+                                          "burrowing_predator",
+                                          "crystal_growth",
+                                          "spore_mould"
+                                        ]
+                                      },
+                                      "severity": {
+                                        "type": "string",
+                                        "enum": [
+                                          "none",
+                                          "low",
+                                          "moderate",
+                                          "high",
+                                          "lethal"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "intel_class",
+                                      "hazard_code",
+                                      "severity"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "intel_class": {
+                                        "type": "string",
+                                        "const": "locals"
+                                      },
+                                      "hazard_code": {
+                                        "type": "string",
+                                        "enum": [
+                                          "corporate_security",
+                                          "claim_jumpers",
+                                          "valcore_retainers",
+                                          "wary_miners"
+                                        ]
+                                      },
+                                      "severity": {
+                                        "type": "string",
+                                        "enum": [
+                                          "none",
+                                          "low",
+                                          "moderate",
+                                          "high",
+                                          "lethal"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "intel_class",
+                                      "hazard_code",
+                                      "severity"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "intel_class": {
+                                        "type": "string",
+                                        "const": "psychic_void"
+                                      },
+                                      "hazard_code": {
+                                        "type": "string",
+                                        "enum": [
+                                          "dream_intrusion",
+                                          "impossible_geometry",
+                                          "artifact_resonance"
+                                        ]
+                                      },
+                                      "severity": {
+                                        "type": "string",
+                                        "enum": [
+                                          "none",
+                                          "low",
+                                          "moderate",
+                                          "high",
+                                          "lethal"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "intel_class",
+                                      "hazard_code",
+                                      "severity"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "intel_class": {
+                                        "type": "string",
+                                        "const": "route_access"
+                                      },
+                                      "hazard_code": {
+                                        "type": "string",
+                                        "enum": [
+                                          "collapsed_shaft",
+                                          "corporate_checkpoint",
+                                          "sealed_chamber",
+                                          "unstable_lift"
+                                        ]
+                                      },
+                                      "severity": {
+                                        "type": "string",
+                                        "enum": [
+                                          "none",
+                                          "low",
+                                          "moderate",
+                                          "high",
+                                          "lethal"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "intel_class",
+                                      "hazard_code",
+                                      "severity"
+                                    ],
+                                    "additionalProperties": false
+                                  }
                                 ]
                               }
                             },
                             "required": [
-                              "intel_class",
-                              "hazard_code",
-                              "severity"
-                            ],
-                            "additionalProperties": false
-                          },
-                          {
-                            "type": "object",
-                            "properties": {
-                              "intel_class": {
-                                "type": "string",
-                                "const": "fauna_flora"
-                              },
-                              "hazard_code": {
-                                "type": "string",
-                                "enum": [
-                                  "burrowing_predator",
-                                  "crystal_growth",
-                                  "spore_mould"
-                                ]
-                              },
-                              "severity": {
-                                "type": "string",
-                                "enum": [
-                                  "none",
-                                  "low",
-                                  "moderate",
-                                  "high",
-                                  "lethal"
-                                ]
-                              }
-                            },
-                            "required": [
-                              "intel_class",
-                              "hazard_code",
-                              "severity"
-                            ],
-                            "additionalProperties": false
-                          },
-                          {
-                            "type": "object",
-                            "properties": {
-                              "intel_class": {
-                                "type": "string",
-                                "const": "locals"
-                              },
-                              "hazard_code": {
-                                "type": "string",
-                                "enum": [
-                                  "corporate_security",
-                                  "claim_jumpers",
-                                  "valcore_retainers",
-                                  "wary_miners"
-                                ]
-                              },
-                              "severity": {
-                                "type": "string",
-                                "enum": [
-                                  "none",
-                                  "low",
-                                  "moderate",
-                                  "high",
-                                  "lethal"
-                                ]
-                              }
-                            },
-                            "required": [
-                              "intel_class",
-                              "hazard_code",
-                              "severity"
-                            ],
-                            "additionalProperties": false
-                          },
-                          {
-                            "type": "object",
-                            "properties": {
-                              "intel_class": {
-                                "type": "string",
-                                "const": "psychic_void"
-                              },
-                              "hazard_code": {
-                                "type": "string",
-                                "enum": [
-                                  "dream_intrusion",
-                                  "impossible_geometry",
-                                  "artifact_resonance"
-                                ]
-                              },
-                              "severity": {
-                                "type": "string",
-                                "enum": [
-                                  "none",
-                                  "low",
-                                  "moderate",
-                                  "high",
-                                  "lethal"
-                                ]
-                              }
-                            },
-                            "required": [
-                              "intel_class",
-                              "hazard_code",
-                              "severity"
-                            ],
-                            "additionalProperties": false
-                          },
-                          {
-                            "type": "object",
-                            "properties": {
-                              "intel_class": {
-                                "type": "string",
-                                "const": "route_access"
-                              },
-                              "hazard_code": {
-                                "type": "string",
-                                "enum": [
-                                  "collapsed_shaft",
-                                  "corporate_checkpoint",
-                                  "sealed_chamber",
-                                  "unstable_lift"
-                                ]
-                              },
-                              "severity": {
-                                "type": "string",
-                                "enum": [
-                                  "none",
-                                  "low",
-                                  "moderate",
-                                  "high",
-                                  "lethal"
-                                ]
-                              }
-                            },
-                            "required": [
-                              "intel_class",
-                              "hazard_code",
-                              "severity"
+                              "kind",
+                              "node_id",
+                              "time_of_day",
+                              "weather",
+                              "claim"
                             ],
                             "additionalProperties": false
                           }
@@ -375,7 +414,7 @@
                     "season_id",
                     "first_hand",
                     "observed_at_s",
-                    "shifts_since",
+                    "stages_since",
                     "claims"
                   ],
                   "additionalProperties": false
@@ -1107,12 +1146,10 @@
                   "type": "string",
                   "enum": [
                     "pre_departure",
-                    "field",
-                    "decision",
-                    "resolved",
-                    "debrief",
+                    "scheduled",
+                    "travelling",
                     "checkpoint",
-                    "travelling"
+                    "debrief"
                   ]
                 }
               },
@@ -1324,7 +1361,10 @@
             "loadout_budget_exceeded",
             "approval_required",
             "listing_unavailable",
-            "rate_limited"
+            "rate_limited",
+            "craft_limit_reached",
+            "insufficient_materials",
+            "pack_capacity_exceeded"
           ]
         }
       },

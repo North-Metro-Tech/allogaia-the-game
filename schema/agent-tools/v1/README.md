@@ -14,4 +14,6 @@ Protocol id: `allogaia.agent-tools/1`. Missions are routes through an authored w
 
 **Unchanged rules:** strict objects, no free text sent by the agent, and the only inbound text is the oracle-authored `oracle_text` (tested).
 
-**Coexistence:** v0 stays until the authorisation layer and the DM log move to v1 (NOR-542 part 3).
+**v0 is retired** (NOR-542 part 3): the authorisation layer and the DM log speak v1 only, and the v0 schema is removed.
+
+**Also changed in part 3:** the passport and packets count `stages_since` (staleness comes from authored stages, not drift), and bought packets carry v1 claims with their node and conditions.

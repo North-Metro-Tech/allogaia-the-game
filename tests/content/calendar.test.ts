@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { conditionsAt, HELIOS_DAY_MS, nextTimeOfDay, planetarySeason, timeOfDay, weatherOn, type Season } from '../../src/content/calendar';
+import { conditionsAt, heliosDay, HELIOS_DAY_MS, nextTimeOfDay, planetarySeason, scaledClock, timeOfDay, weatherOn, type Season } from '../../src/content/calendar';
+import { RouteEvent, type NewRouteEvent, type RouteEventT } from '../../src/mission/route/events';
+import { RouteMissionService } from '../../src/mission/route/service';
+import { MemoryEventStore } from '../../src/mission/store';
+import { loadHollow, request } from '../mission/fixtures';
 
 const H = 60 * 60 * 1000;
 const S: Season = { start: Date.UTC(2026, 9, 6), seed: 'season-1-seed', solarStormChance: 0.15 };
@@ -55,5 +59,38 @@ describe('solar radiation storms', () => {
 
   it('conditionsAt combines it all', () => {
     expect(conditionsAt(S, S.start + 3 * H)).toMatchObject({ helios_day: 0, time_of_day: 'night', planetary_season: 'quarter_1' });
+  });
+});
+
+describe('playtest clock', () => {
+  it('runs the Helios calendar faster than real time', () => {
+    const real = { t: S.start };
+    const now = scaledClock(() => real.t, 60, { real: S.start, game: S.start });
+    real.t += HELIOS_DAY_MS / 60; // under 6 real minutes
+    expect(heliosDay(S, now())).toBe(1);
+    real.t += HELIOS_DAY_MS / 120;
+    expect(timeOfDay(S, now())).toBe('night');
+    expect(() => scaledClock(() => 0, 0)).toThrow();
+  });
+
+  it('a whole AFK route plays out in real minutes, with the same log as real time', () => {
+    const season: Season = { ...S, solarStormChance: 0 };
+    const run = (scale: number) => {
+      const real = { t: season.start };
+      const store = new MemoryEventStore<RouteEventT, NewRouteEvent>(RouteEvent);
+      const svc = new RouteMissionService({ store, world: loadHollow(), season, now: scaledClock(() => real.t, scale, { real: season.start, game: season.start }), secret: 's' });
+      svc.commission({ ...request('msn_playtest01'), standing_orders: { rule_id: 'rule_keepgoing1', max_risk: 'high' } });
+      let steps = 0;
+      while (svc.get('msn_playtest01').status !== 'resolved' && steps++ < 1_000) {
+        real.t += 60_000;
+        svc.tick();
+      }
+      return { log: store.read('msn_playtest01'), realMs: real.t - season.start };
+    };
+    const fast = run(60);
+    const slow = run(1);
+    expect(fast.log.at(-1)).toMatchObject({ type: 'mission_resolved', reason: 'objective_reached' });
+    expect(fast.realMs).toBeLessThan(15 * 60_000);
+    expect(fast.log.map((e) => [e.type, 'node' in e ? e.node : null])).toEqual(slow.log.map((e) => [e.type, 'node' in e ? e.node : null]));
   });
 });

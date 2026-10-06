@@ -1,20 +1,21 @@
-import type { MissionState } from '../mission/machine';
+import { packCapacity } from '../mission/route/machine';
+import type { RouteState } from '../mission/route/machine';
 import type { ToolCallT, ToolName } from '../protocol/agentTools';
-import type { ERROR_CODES } from '../protocol/vocab';
-import type { MissionGrant, Session } from './session';
+import { CRAFTS_PER_PREP, type ERROR_CODES, type MISSION_PHASES } from '../protocol/vocab';
+import { observationKey, type MissionGrant, type Session } from './session';
 
 /**
  * VITRUVIUS authorisation layer (NOR-498, ADR-CG-013 Implementation Plan §2).
  *
- * Runs after the schema (NOR-497) and before anything touches the graph or
- * the mission log. A jailbroken agent can emit perfectly well-formed calls;
- * this is what stops them going anywhere. Pure: it reads state and returns
- * a verdict. Counters are updated by the gate only after a call succeeds.
+ * Runs after the schema (NOR-497) and before anything touches the graph, the
+ * mission log or the stash. A jailbroken agent can emit perfectly well-formed
+ * calls; this is what stops them going anywhere. Pure: it reads state and
+ * returns a verdict. Counters are updated by the gate only after a call succeeds.
  */
 
 export const LIMITS = {
-  /** Oracle queries per leg (GDD v2.0 §7: 10 per phase). */
-  queriesPerLeg: 10,
+  /** Oracle queries per checkpoint (GDD v2.0 §7: 10 per phase). */
+  queriesPerCheckpoint: 10,
   /** Any calls per phase window, against flooding. */
   callsPerPhase: 40,
 } as const;
@@ -23,101 +24,101 @@ export const LIMITS = {
 export const DENIAL_REASONS = [
   'foreign_mission',
   'unknown_listing',
-  'unknown_target',
+  'unknown_branch',
   'unknown_approval',
   'approval_mismatch',
   'approval_expired',
   'approval_used',
-  'default_not_due',
   'wrong_phase',
-  'wrong_point',
   'query_cap',
   'rate_limited',
   'over_spend_cap',
   'price_above_max',
   'loadout_over_budget',
   'loadout_already_set',
+  'craft_cap',
+  'pack_over_capacity',
   'clearance',
   'unknown_topic',
-  'not_eligible_to_list',
   'already_listed',
-  'claim_not_observed',
+  'claim_not_attested',
 ] as const;
 export type DenialReason = (typeof DENIAL_REASONS)[number];
 type ErrorCode = (typeof ERROR_CODES)[number];
 
 /**
  * What the agent is told. Deliberately coarse: an agent probing ids learns
- * nothing about whether another player's mission or listing exists.
+ * nothing about whether another player's mission, listing or branch exists.
  */
 export const PUBLIC_ERROR: Record<DenialReason, ErrorCode> = {
   foreign_mission: 'unknown_id',
   unknown_listing: 'unknown_id',
-  unknown_target: 'unknown_id',
+  unknown_branch: 'unknown_id',
   unknown_approval: 'approval_required',
   approval_mismatch: 'approval_required',
   approval_expired: 'approval_required',
   approval_used: 'approval_required',
-  default_not_due: 'approval_required',
   wrong_phase: 'wrong_phase',
-  wrong_point: 'wrong_phase',
   query_cap: 'query_limit_reached',
   rate_limited: 'rate_limited',
   over_spend_cap: 'spend_cap_exceeded',
   price_above_max: 'listing_unavailable',
   loadout_over_budget: 'loadout_budget_exceeded',
   loadout_already_set: 'wrong_phase',
+  craft_cap: 'craft_limit_reached',
+  pack_over_capacity: 'pack_capacity_exceeded',
   clearance: 'unknown_id',
   unknown_topic: 'unknown_id',
-  not_eligible_to_list: 'not_entitled',
   already_listed: 'wrong_phase',
-  claim_not_observed: 'not_entitled',
+  claim_not_attested: 'not_entitled',
 };
 
-export type Phase = 'pre_departure' | 'field' | 'decision' | 'resolving' | 'debrief';
+export type Phase = (typeof MISSION_PHASES)[number];
 
 /** A mission with no log yet is in its briefing: pre-departure. */
-export function phaseOf(m: MissionState | null): Phase {
+export function phaseOf(m: RouteState | null): Phase {
   if (!m) return 'pre_departure';
   switch (m.status) {
-    case 'commissioned':
-    case 'deployed':
-      return 'field';
-    case 'decision_pending':
-      return 'decision';
-    case 'resolving':
-      return 'resolving';
+    case 'scheduled':
+      return 'scheduled';
+    case 'at_checkpoint':
+      return 'checkpoint';
     case 'resolved':
       return 'debrief';
+    default:
+      // arrived and withdrawing are transient: the engine moves past them in the same step.
+      return 'travelling';
   }
 }
 
-/** Rate-limit window: the phase plus which leg or decision point it is. */
-export function phaseWindow(m: MissionState | null): string {
-  return `${phaseOf(m)}:${m?.pending_point ?? m?.leg ?? 0}`;
+/** Rate-limit window: the phase plus which checkpoint it is. */
+export function phaseWindow(m: RouteState | null): string {
+  return `${phaseOf(m)}:${m?.checkpoints ?? 0}`;
 }
 
+const PREP: readonly Phase[] = ['pre_departure'];
 const TOOL_PHASES: Record<Exclude<ToolName, 'query_public_lore'>, readonly Phase[]> = {
-  list_intel: ['pre_departure'],
-  buy_intel: ['pre_departure'],
-  set_loadout: ['pre_departure'],
-  query_environment: ['field'],
-  report_action: ['field'],
-  recommend_option: ['decision'],
-  submit_decision: ['decision'],
-  raise_uncertainty: ['field', 'decision'],
+  list_intel: PREP,
+  buy_intel: PREP,
+  set_loadout: PREP,
+  list_stash: PREP,
+  craft: PREP,
+  set_kit: PREP,
+  set_departure: PREP,
+  look: ['checkpoint'],
+  query_environment: ['checkpoint'],
+  recommend_branch: ['checkpoint'],
+  choose_branch: ['checkpoint'],
+  raise_uncertainty: ['scheduled', 'travelling', 'checkpoint'],
   draft_intel_listing: ['debrief'],
 };
-
-/** Tiers whose run may issue intel (mvp-scope.md: Success or Death; Critical Failure stands in for Death). */
-const MAY_LIST = new Set(['critical_success', 'success', 'critical_failure']);
 
 export type Verdict = { ok: true } | { ok: false; reason: DenialReason };
 
 export interface AuthContext {
   session: Session;
   /** Mission state from the event log; null if not yet commissioned. */
-  mission: (missionId: string) => MissionState | null;
+  mission: (missionId: string) => RouteState | null;
   /** Public lore index: topic id -> clearance needed. */
   lore: ReadonlyMap<string, number>;
   now: number;
@@ -132,23 +133,24 @@ export function authorise(call: ToolCallT, ctx: AuthContext): Verdict {
     return needed > ctx.session.clearance ? deny('clearance') : { ok: true };
   }
 
-  const missionId = call.args.mission_id;
-  const grant = ctx.session.missions.get(missionId);
+  const grant = ctx.session.missions.get(call.args.mission_id);
   if (!grant) return deny('foreign_mission');
 
-  const m = ctx.mission(missionId);
-  const phase = phaseOf(m);
-  if (!TOOL_PHASES[call.tool].includes(phase)) return deny('wrong_phase');
+  const m = ctx.mission(call.args.mission_id);
+  if (!TOOL_PHASES[call.tool].includes(phaseOf(m))) return deny('wrong_phase');
   if ((grant.calls.get(phaseWindow(m)) ?? 0) >= LIMITS.callsPerPhase) return deny('rate_limited');
 
   return check(call, grant, m, ctx.now) ?? { ok: true };
 }
 
-function check(call: ToolCallT, grant: MissionGrant, m: MissionState | null, now: number): Verdict | undefined {
+function check(call: ToolCallT, grant: MissionGrant, m: RouteState | null, now: number): Verdict | undefined {
   const deny = (reason: DenialReason): Verdict => ({ ok: false, reason });
 
   switch (call.tool) {
     case 'list_intel':
+    case 'list_stash':
+    case 'set_departure':
+    case 'look':
     case 'raise_uncertainty':
     case 'query_public_lore':
       return;
@@ -163,42 +165,49 @@ function check(call: ToolCallT, grant: MissionGrant, m: MissionState | null, now
     }
 
     case 'set_loadout': {
-      if (grant.loadout_set) return deny('loadout_already_set');
+      if (grant.loadout) return deny('loadout_already_set');
       const used = Object.values(call.args.allocation).reduce((a, b) => a + b, 0);
       return used > grant.briefing.loadout_budget ? deny('loadout_over_budget') : undefined;
     }
 
+    case 'craft':
+      return grant.crafts + call.args.count > CRAFTS_PER_PREP ? deny('craft_cap') : undefined;
+
+    case 'set_kit': {
+      // Sized by the committed loadout; before it is set, the pack is the base size.
+      const units = call.args.kit.reduce((a, k) => a + k.count, 0);
+      return units > packCapacity(grant.loadout ?? {}) ? deny('pack_over_capacity') : undefined;
+    }
+
     case 'query_environment':
-      return (grant.queries.get(m!.leg) ?? 0) >= LIMITS.queriesPerLeg ? deny('query_cap') : undefined;
+      return (grant.queries.get(m!.checkpoints) ?? 0) >= LIMITS.queriesPerCheckpoint ? deny('query_cap') : undefined;
 
-    case 'report_action':
-      return grant.targets.has(call.args.target_id) ? undefined : deny('unknown_target');
+    case 'recommend_branch':
+      return issuedHere(grant, m!, call.args.branch_id) ? undefined : deny('unknown_branch');
 
-    case 'recommend_option':
-      return call.args.decision_point === m!.pending_point ? undefined : deny('wrong_point');
-
-    case 'submit_decision': {
-      if (call.args.decision_point !== m!.pending_point) return deny('wrong_point');
-      const a = call.args.authority;
-      if (a.kind === 'pre_authorised_default') {
-        // The server applies defaults itself when the hold expires. An agent
-        // relaying one early would be deciding for the player.
-        return now >= (m!.hold_until ?? Infinity) ? undefined : deny('default_not_due');
-      }
-      const approval = grant.approvals.get(a.approval_id);
+    case 'choose_branch': {
+      if (!issuedHere(grant, m!, call.args.branch_id)) return deny('unknown_branch');
+      const approval = grant.approvals.get(call.args.approval_id);
       if (!approval) return deny('unknown_approval');
       if (approval.used) return deny('approval_used');
       if (now > approval.expires_at) return deny('approval_expired');
-      if (approval.point !== call.args.decision_point || approval.option !== call.args.option) return deny('approval_mismatch');
-      return;
+      return approval.branch_id === call.args.branch_id ? undefined : deny('approval_mismatch');
     }
 
     case 'draft_intel_listing': {
-      if (!m?.outcome || !MAY_LIST.has(m.outcome.tier)) return deny('not_eligible_to_list');
       if (grant.drafted) return deny('already_listed');
-      // Testimony only: a run may claim only what it observed.
-      const unseen = call.args.claims.some((c) => !grant.observed.has(`${c.intel_class}:${c.hazard_code}`));
-      return unseen ? deny('claim_not_observed') : undefined;
+      // Testimony only: a run may list what it was told or met, where and when it was.
+      const met = new Set(m!.met.map((x) => observationKey(x.node, x.time_of_day, x.weather, x.intel_class, x.hazard_code)));
+      const attested = (c: (typeof call.args.claims)[number]) => {
+        const k = observationKey(c.node_id, c.time_of_day, c.weather, c.claim.intel_class, c.claim.hazard_code);
+        return grant.observed.has(k) || met.has(k);
+      };
+      return call.args.claims.every(attested) ? undefined : deny('claim_not_attested');
     }
   }
+}
+
+/** Issued to this session by `look`, and still on offer at the open checkpoint. */
+function issuedHere(grant: MissionGrant, m: RouteState, branchId: string): boolean {
+  return grant.branches.has(branchId) && (m.checkpoint?.branches.some((b) => b.branch_id === branchId) ?? false);
 }

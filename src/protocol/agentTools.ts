@@ -1,11 +1,12 @@
 import { z } from 'zod';
+import { TIMES_OF_DAY, WEATHER } from '../content/calendar';
+import { MaterialId, NodeId, RecipeId } from '../content/world';
+import { BRANCH_KINDS, BranchId, RISK } from '../mission/route/events';
+import { Ids } from './ids';
 import {
   CONFIDENCE,
-  DECISION_OPTIONS,
-  DECISION_POINTS,
+  CRAFTS_PER_PREP,
   ERROR_CODES,
-  FIELD_ACTIONS,
-  FIELD_OUTCOMES,
   HAZARD_CODES,
   INTEL_CLASSES,
   LOADOUT_AXES,
@@ -14,42 +15,30 @@ import {
   OWN_RUN_MATCH,
   RATIONALE_CODES,
   SEVERITIES,
+  STASH_CAP,
   UNCERTAINTY_REASONS,
   type IntelClass,
 } from './vocab';
 
 /**
- * Player agent -> VITRUVIUS tool-call contract, v0 (NOR-497, ADR-CG-013).
+ * Player agent -> VITRUVIUS tool-call contract (NOR-497, NOR-542, ADR-CG-013).
+ * Version 1: missions are routes through an authored world (seasonal spec §5).
+ * v0 (fixed decision points with generic options) is retired.
  *
- * Rules this file enforces:
+ * Rules this file enforces (tested):
  * - No agent-sent string is free text. Every string is an enum, a literal
- *   or a server-issued id with a fixed pattern (tested).
+ *   or a server-issued id with a fixed pattern.
  * - Objects are strict: unknown keys are rejected, not dropped.
- * - The schema checks shape only. Entitlement (does this mission, listing
- *   or approval exist and belong to this player?), spend caps and the
- *   loadout budget are checked by the VITRUVIUS authorisation layer
- *   (NOR-498) against session state.
+ * - The only inbound text is `oracle_text`, written by VITRUVIUS from
+ *   authored content.
+ * - The schema checks shape only. Entitlement (does this mission, listing,
+ *   branch or approval exist and belong to this session?), caps and budgets
+ *   are checked by the authorisation layer (NOR-498) against session state.
+ * - Standing orders are applied by the server, never relayed by the agent.
  */
 
-export const PROTOCOL = 'allogaia.agent-tools/0' as const;
-
-// Server-issued opaque ids. The pattern stops prose riding in an id; the
-// authorisation layer then rejects any id the session did not issue.
-const id = <P extends string>(prefix: P) => z.string().regex(new RegExp(`^${prefix}_[a-z0-9]{8,26}$`));
-
-export const Ids = {
-  call: id('call'),
-  mission: id('msn'),
-  listing: id('lst'),
-  packet: id('pkt'),
-  observation: id('obs'),
-  target: id('tgt'),
-  approval: id('apr'),
-  rule: id('rule'),
-  draft: id('dft'),
-  lore: id('lore'),
-  season: id('ssn'),
-} as const;
+export const PROTOCOL = 'allogaia.agent-tools/1' as const;
+export { Ids };
 
 const count = (max: number) => z.int().min(0).max(max);
 const credits = z.int().min(0).max(1_000_000);
@@ -69,20 +58,15 @@ export const HazardClaim = z.discriminatedUnion('intel_class', [
 ]);
 
 const IntelClassEnum = z.enum(INTEL_CLASSES);
-const DecisionPoint = z.enum(DECISION_POINTS);
-const DecisionOption = z.enum(DECISION_OPTIONS);
 
 export const Loadout = z.strictObject(
-  Object.fromEntries(LOADOUT_AXES.map((a) => [a, count(LOADOUT_AXIS_MAX)])) as Record<
-    (typeof LOADOUT_AXES)[number],
-    z.ZodInt
-  >,
+  Object.fromEntries(LOADOUT_AXES.map((a) => [a, count(LOADOUT_AXIS_MAX)])) as Record<(typeof LOADOUT_AXES)[number], z.ZodInt>,
 );
 
 /** ADR-CG-016 trust passport. Numbers and flags only. */
 export const Passport = z.strictObject({
   age_hours: count(100_000),
-  shifts_since: count(1_000),
+  stages_since: count(1_000),
   first_hand: z.boolean(),
   own_run_match: z.enum(OWN_RUN_MATCH),
   buyer_hits: count(1_000_000),
@@ -98,6 +82,16 @@ export const Observation = z.strictObject({
   attested: z.literal(true),
 });
 
+/**
+ * A listed claim: what was seen, where, and under which conditions (seasonal
+ * spec §7). Kept as a union so more kinds can join after the NOR-544 study.
+ */
+export const ClaimV1 = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('observation'), node_id: NodeId, time_of_day: z.enum(TIMES_OF_DAY), weather: z.enum(WEATHER), claim: HazardClaim }),
+]);
+
+const ItemId = z.union([MaterialId, RecipeId]);
+
 // ---------------------------------------------------------------- tools
 // Each tool: args (agent -> oracle) and result (oracle -> agent).
 
@@ -109,15 +103,7 @@ export const Tools = {
     args: z.strictObject({ ...mission, intel_class: IntelClassEnum.optional() }),
     result: z.strictObject({
       listings: z
-        .array(
-          z.strictObject({
-            listing_id: Ids.listing,
-            intel_class: IntelClassEnum,
-            claim_count: count(12),
-            price: credits,
-            passport: Passport,
-          }),
-        )
+        .array(z.strictObject({ listing_id: Ids.listing, intel_class: IntelClassEnum, claim_count: count(12), price: credits, passport: Passport }))
         .max(50),
     }),
   },
@@ -131,8 +117,8 @@ export const Tools = {
         season_id: Ids.season,
         first_hand: z.boolean(),
         observed_at_s: z.int().min(0),
-        shifts_since: count(1_000),
-        claims: z.array(HazardClaim).min(1).max(12),
+        stages_since: count(1_000),
+        claims: z.array(ClaimV1).min(1).max(12),
       }),
       spent: credits,
       spend_remaining: credits,
@@ -145,80 +131,82 @@ export const Tools = {
     result: z.strictObject({ budget: count(100), used: count(100) }),
   },
 
-  /** Field: ask the oracle about one hazard class. Capped per phase (GDD: 10). */
+  /** Pre-departure: what the player's stash holds (materials and counters). */
+  list_stash: {
+    args: z.strictObject(mission),
+    result: z.strictObject({
+      items: z.array(z.strictObject({ item_id: ItemId, qty: z.int().min(1).max(STASH_CAP) })).max(64),
+      units: z.int().min(0).max(STASH_CAP),
+      cap: z.int().min(0),
+    }),
+  },
+
+  /** Pre-departure: craft counters from stash materials, within the per-prep cap. */
+  craft: {
+    args: z.strictObject({ ...mission, recipe_id: RecipeId, count: z.int().min(1).max(CRAFTS_PER_PREP) }),
+    result: z.strictObject({ crafted: z.int().min(1).max(CRAFTS_PER_PREP), crafts_left: z.int().min(0).max(CRAFTS_PER_PREP) }),
+  },
+
+  /** Pre-departure: which counters to pack. Kit and loot share the pack (8 + 2 x utility). */
+  set_kit: {
+    args: z.strictObject({ ...mission, kit: z.array(z.strictObject({ recipe_id: RecipeId, count: z.int().min(1).max(18) })).max(8) }),
+    result: z.strictObject({ kit_units: z.int().min(0), pack_capacity: z.int().min(0) }),
+  },
+
+  /** Pre-departure: leave now, or wait for the next day or night window. */
+  set_departure: {
+    args: z.strictObject({ ...mission, depart: z.enum(['now', ...TIMES_OF_DAY]) }),
+    result: z.strictObject({ depart_at_s: z.int().min(0) }),
+  },
+
+  /** At a checkpoint: where am I, under what conditions, and which ways can I go? */
+  look: {
+    args: z.strictObject(mission),
+    result: z.strictObject({
+      node_id: NodeId,
+      oracle_text: z.string().max(1_000),
+      time_of_day: z.enum(TIMES_OF_DAY),
+      weather: z.enum(WEATHER),
+      branches: z
+        .array(z.strictObject({ branch_id: BranchId, kind: z.enum(BRANCH_KINDS), to: NodeId.nullable(), risk: z.enum(RISK), travel_hours: z.number().min(0).max(24) }))
+        .min(1)
+        .max(12),
+    }),
+  },
+
+  /** At a checkpoint: ask the oracle about one hazard class here, now. Capped per checkpoint. */
   query_environment: {
     args: z.strictObject({ ...mission, aspect: IntelClassEnum }),
-    result: z.strictObject({
-      observations: z.array(Observation).max(10),
-      queries_remaining: count(10),
-    }),
+    result: z.strictObject({ observations: z.array(Observation).max(10), queries_remaining: count(10) }),
   },
 
-  /** Field: a routine action under delegated authority, on a target the oracle offered. */
-  report_action: {
-    args: z.strictObject({ ...mission, action: z.enum(FIELD_ACTIONS), target_id: Ids.target }),
-    result: z.strictObject({
-      outcome: z.enum(FIELD_OUTCOMES),
-      observations: z.array(Observation).max(10),
-      targets: z.array(Ids.target).max(10),
-    }),
-  },
-
-  /** Any phase: public lore by topic id. The only response field carrying text, and the oracle wrote it. */
-  query_public_lore: {
-    args: z.strictObject({ topic_id: Ids.lore }),
-    result: z.strictObject({
-      topic_id: Ids.lore,
-      oracle_text: z.string().max(2_000),
-      related: z.array(Ids.lore).max(10),
-    }),
-  },
-
-  /** Decision point: the agent's recommendation, as codes. The player decides. */
-  recommend_option: {
-    args: z.strictObject({
-      ...mission,
-      decision_point: DecisionPoint,
-      option: DecisionOption,
-      confidence: z.enum(CONFIDENCE),
-      rationale: z.array(z.enum(RATIONALE_CODES)).min(1).max(4),
-    }),
+  /** Advisory: the agent's pick, as codes. */
+  recommend_branch: {
+    args: z.strictObject({ ...mission, branch_id: BranchId, confidence: z.enum(CONFIDENCE), rationale: z.array(z.enum(RATIONALE_CODES)).min(1).max(4) }),
     result: z.strictObject({ recorded: z.literal(true) }),
   },
 
-  /**
-   * Decision point: relay a decision the agent was authorised to make.
-   * The agent cannot mint authority: the approval or rule id must exist in
-   * session state, and a pre-authorised default may only pick a Low-risk,
-   * reversible option (mission-structure-spec.md §6).
-   */
-  submit_decision: {
-    args: z.strictObject({
-      ...mission,
-      decision_point: DecisionPoint,
-      option: DecisionOption,
-      authority: z.discriminatedUnion('kind', [
-        z.strictObject({ kind: z.literal('player_approval'), approval_id: Ids.approval }),
-        z.strictObject({ kind: z.literal('pre_authorised_default'), rule_id: Ids.rule }),
-      ]),
-    }),
+  /** Relays the player's single-use approval for a branch. Standing orders are applied server-side. */
+  choose_branch: {
+    args: z.strictObject({ ...mission, branch_id: BranchId, approval_id: Ids.approval }),
     result: z.strictObject({ next_phase: z.enum(MISSION_PHASES) }),
   },
 
-  /** Any phase: the agent must stop and ask (ADR-CG-017 uncertainty authority). */
+  /** Any time: public lore by topic id. The oracle wrote the text. */
+  query_public_lore: {
+    args: z.strictObject({ topic_id: Ids.lore }),
+    result: z.strictObject({ topic_id: Ids.lore, oracle_text: z.string().max(2_000), related: z.array(Ids.lore).max(10) }),
+  },
+
+  /** The agent must stop and ask (ADR-CG-017 uncertainty authority). */
   raise_uncertainty: {
     args: z.strictObject({ ...mission, reason: z.enum(UNCERTAINTY_REASONS) }),
     result: z.strictObject({ parked: z.literal(true) }),
   },
 
-  /** Debrief: draft a listing from this run. Publishing is reserved: the player approves. */
+  /** Debrief: anything this run attested, whatever the outcome (seasonal spec §7). Publishing is reserved. */
   draft_intel_listing: {
-    args: z.strictObject({
-      ...mission,
-      claims: z.array(HazardClaim).min(1).max(12),
-      ask_price: credits,
-      bond: credits,
-    }),
+    args: z.strictObject({ ...mission, claims: z.array(ClaimV1).min(1).max(12), ask_price: credits, bond: credits }),
     result: z.strictObject({ draft_id: Ids.draft, requires_player_approval: z.literal(true) }),
   },
 } as const;

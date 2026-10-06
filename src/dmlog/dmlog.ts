@@ -1,9 +1,11 @@
 import { createHash, createHmac } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, truncateSync, writeSync } from 'node:fs';
 import { z } from 'zod';
-import { applySuccess } from '../authz/gate';
-import type { MissionGrant, Session } from '../authz/session';
-import { ToolCall, type ToolCallT, type ToolResultT } from '../protocol/agentTools';
+import { TIMES_OF_DAY, WEATHER } from '../content/calendar';
+import { NodeId } from '../content/world';
+import { applySuccess, type DmRecord } from '../authz/gate';
+import type { MissionGrant } from '../authz/session';
+import { ToolCall } from '../protocol/agentTools';
 
 /**
  * DM response log (NOR-499): an append-only, hash-chained record of every
@@ -37,9 +39,12 @@ export const DmEntry = z.strictObject({
   player_ref: hex64,
   session_id: z.string().max(64),
   mission_id: z.string().nullable(),
-  /** Phase window the call was made in, e.g. `field:2`, `decision:approach`. */
+  /** Phase window the call was made in, e.g. `checkpoint:2`, `pre_departure:0`. */
   phase: z.string().max(40),
-  leg: z.int().min(0).max(3),
+  /** Which checkpoint of the run (0 before the first). */
+  checkpoint: z.int().min(0),
+  /** Where the run was and under which conditions, when at a checkpoint (seasonal spec §7). */
+  context: z.strictObject({ node_id: NodeId, time_of_day: z.enum(TIMES_OF_DAY), weather: z.enum(WEATHER) }).nullable(),
   call: ToolCall,
   ok: z.boolean(),
   error: z.string().nullable(),
@@ -91,7 +96,12 @@ export function verify(entries: readonly DmEntryT[]): Verification {
   return { ok: true, length: entries.length, head: prev };
 }
 
-export type FactQuery = { observation_id: string } | { intel_class: string; hazard_code: string; severity?: string };
+/** A fact, optionally pinned to where and when it was given. */
+export type FactQuery = ({ observation_id: string } | { intel_class: string; hazard_code: string; severity?: string }) & {
+  node_id?: string;
+  time_of_day?: string;
+  weather?: string;
+};
 
 export interface DmLogOptions {
   /** JSON Lines file. Omit for an in-memory log (tests). */
@@ -120,7 +130,7 @@ export class DmLog {
     return createHmac('sha256', this.opts.playerKey).update(playerId).digest('hex');
   }
 
-  record(e: { session: Session; call: ToolCallT; response: ToolResultT; window: string; leg: number; at: number }): DmEntryT {
+  record(e: DmRecord): DmEntryT {
     const body: Omit<DmEntryT, 'hash'> = {
       seq: this.entries.length + 1,
       at: e.at,
@@ -129,7 +139,8 @@ export class DmLog {
       session_id: e.session.session_id,
       mission_id: 'mission_id' in e.call.args ? e.call.args.mission_id : null,
       phase: e.window,
-      leg: e.leg,
+      checkpoint: e.checkpoint,
+      context: e.context,
       call: e.call,
       ok: e.response.ok,
       error: e.response.ok ? null : e.response.error,
@@ -169,6 +180,9 @@ export class DmLog {
         e.ok &&
         e.agent_id === agentId &&
         e.mission_id === missionId &&
+        (fact.node_id === undefined || e.context?.node_id === fact.node_id) &&
+        (fact.time_of_day === undefined || e.context?.time_of_day === fact.time_of_day) &&
+        (fact.weather === undefined || e.context?.weather === fact.weather) &&
         observationsOf(e.result).some((o) =>
           'observation_id' in fact
             ? o.observation_id === fact.observation_id
@@ -186,7 +200,7 @@ export class DmLog {
    */
   rebuildGrant(sessionId: string, missionId: string, fresh: MissionGrant): MissionGrant {
     for (const e of this.entries) {
-      if (e.ok && e.session_id === sessionId && e.mission_id === missionId) applySuccess(e.call, e.result, fresh, e.phase, e.leg);
+      if (e.ok && e.session_id === sessionId && e.mission_id === missionId) applySuccess(e.call, e.result, fresh, e.phase, e.checkpoint, e.context);
     }
     return fresh;
   }

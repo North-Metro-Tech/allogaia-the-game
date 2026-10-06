@@ -4,8 +4,8 @@ An append-only, hash-chained record of every answer VITRUVIUS gives a player age
 
 ## Used for
 
-* **Evidence.** `received(agent, mission, fact)` answers "did agent X receive fact F on mission M?" with the entries that delivered it. Forgery checks (NOR-518) and seller slashing (NOR-507) are built on this. Only oracle-attested observations count. Intel bought from another player is testimony, not oracle fact.
-* **Caps that survive restarts.** `rebuildGrant` replays successful calls to restore spend, queries per leg, calls per phase, issued ids and observed hazards (NOR-498).
+* **Evidence.** `received(agent, mission, fact)` answers "did agent X receive fact F on mission M?" with the entries that delivered it. A fact can be pinned to a node, time of day and weather: each entry records the `context` (where the run was, under which conditions) when it was answered at a checkpoint. Forgery checks (NOR-518) and seller slashing (NOR-507) are built on this. Only oracle-attested observations count. Intel bought from another player is testimony, not oracle fact.
+* **Caps that survive restarts.** `rebuildGrant` replays successful calls to restore spend, queries per checkpoint, calls per phase, crafts, issued listings and branches, and observed hazards with their node and conditions (NOR-498).
 
 ## Integrity
 
@@ -26,5 +26,5 @@ Logs hold player activity, so:
   * To erase a player, delete their mapping (or rotate the key for retired seasons). The chain stays verifiable, but the entries can no longer be tied to a person.
 * **Retention (proposed, Aaron to confirm):**
   * Keep the full log for the season plus a dispute window of 90 days.
-  * After that, archive it with the season, keeping only the chain and the facts needed for canon consensus (mvp-scope.md, Later).
+  * After that, archive it with the season, keeping only the chain and the facts needed for disputes and for promoting frontier stories to canon (seasonal spec §2.1).
   * Australian Privacy Act obligations apply once real players are involved. Review this before the first external playtest.

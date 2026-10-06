@@ -6,12 +6,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { Gate } from '../../src/authz/gate';
 import { newGrant, type Session } from '../../src/authz/session';
 import { canonical, DmLog, GENESIS, scheduleChainCheck } from '../../src/dmlog/dmlog';
-import { MissionService } from '../../src/mission/service';
+import { RouteEvent, type NewRouteEvent, type RouteEventT } from '../../src/mission/route/events';
+import { RouteMissionService } from '../../src/mission/route/service';
 import { MemoryEventStore } from '../../src/mission/store';
 import { PROTOCOL, type ToolCallT } from '../../src/protocol/agentTools';
+import { FULL, season, world as hollow } from '../helpers/world';
 
 const H = 60 * 60 * 1000;
-const T0 = Date.UTC(2026, 9, 5);
+const T0 = season.start + 30 * 60 * 1000; // daytime, clear
 const M = 'msn_jacerun0001';
 const JACE = 'agt_jacecalder';
 const KEY = 'player-pseudonym-key';
@@ -20,8 +22,8 @@ const obs = (id: string, intel_class: string, hazard_code: string, severity = 'h
 
 const oracle = (call: ToolCallT): unknown => {
   switch (call.tool) {
-    case 'list_intel': return { listings: [{ listing_id: 'lst_cheap0001', intel_class: 'locals', claim_count: 1, price: 30, passport: { age_hours: 1, shifts_since: 0, first_hand: true, own_run_match: 'match', buyer_hits: 0, buyer_misses: 0, corroboration: 0, seller_accuracy: 1, bond: 0 } }] };
-    case 'buy_intel': return { packet: { packet_id: 'pkt_q8w2e4r6', season_id: 'ssn_s01hollow', first_hand: true, observed_at_s: 1, shifts_since: 0, claims: [{ intel_class: 'locals', hazard_code: 'claim_jumpers', severity: 'moderate' }] }, spent: 30, spend_remaining: 70 };
+    case 'list_intel': return { listings: [{ listing_id: 'lst_cheap0001', intel_class: 'locals', claim_count: 1, price: 30, passport: { age_hours: 1, stages_since: 0, first_hand: true, own_run_match: 'match', buyer_hits: 0, buyer_misses: 0, corroboration: 0, seller_accuracy: 1, bond: 0 } }] };
+    case 'buy_intel': return { packet: { packet_id: 'pkt_q8w2e4r6', season_id: 'ssn_s01hollow', first_hand: true, observed_at_s: 1, stages_since: 0, claims: [{ kind: 'observation', node_id: 'node_deepcore_claim', time_of_day: 'day', weather: 'clear', claim: { intel_class: 'locals', hazard_code: 'claim_jumpers', severity: 'moderate' } }] }, spent: 30, spend_remaining: 70 };
     case 'query_environment': return { observations: [obs('obs_a1b2c3d4', 'environment', 'sandstorm', 'moderate')], queries_remaining: 9 };
     case 'query_public_lore': return { topic_id: call.args.topic_id, oracle_text: 'Valcore holds court in a converted mining complex.', related: [] };
     default: return { parked: true };
@@ -30,11 +32,12 @@ const oracle = (call: ToolCallT): unknown => {
 
 function world(file: string, start = T0) {
   const clock = { t: start };
-  const store = new MemoryEventStore();
-  const svc = new MissionService({ store, now: () => clock.t, secret: 's' });
+  const store = new MemoryEventStore<RouteEventT, NewRouteEvent>(RouteEvent);
+  const svc = new RouteMissionService({ store, world: hollow, season, now: () => clock.t, secret: 's' });
   const log = new DmLog({ file, playerKey: KEY });
   const gate = new Gate({
     mission: (id) => (store.read(id).length ? svc.get(id) : null),
+    season,
     lore: new Map([['lore_valcorecourt', 0]]),
     now: () => clock.t,
     logDenial: () => {},
@@ -44,17 +47,20 @@ function world(file: string, start = T0) {
   let n = 0;
   const call = (tool: string, args: Record<string, unknown>) =>
     gate.handle({ protocol: PROTOCOL, call_id: `call_${String(++n).padStart(8, '0')}`, tool, args }, session, oracle);
-  return { clock, svc, log, session, call };
+  const commission = () =>
+    svc.commission({ mission_id: M, mission_def_id: 'mdef_explore_shaft_seven', season_id: 'ssn_s01hollow', player_id: 'player_aaron', stake: 50, loadout: FULL, depart: 'now', standing_orders: null });
+  return { clock, svc, log, session, call, commission };
 }
 
 const tmpFile = () => join(mkdtempSync(join(tmpdir(), 'allogaia-dmlog-')), 'dm.jsonl');
 
+/** Prep, depart, and question the oracle at the first checkpoint (the Drift Market, by day). */
 function playOneLeg(file: string) {
   const w = world(file);
   w.call('list_intel', { mission_id: M });
   w.call('buy_intel', { mission_id: M, listing_id: 'lst_cheap0001', max_price: 30 });
   w.call('query_public_lore', { topic_id: 'lore_valcorecourt' });
-  w.svc.commission({ mission_id: M, season_id: 'ssn_s01hollow', stake: 50 });
+  w.commission();
   w.call('list_intel', { mission_id: M }); // refused: wrong phase
   for (let i = 0; i < 4; i++) w.call('query_environment', { mission_id: M, aspect: 'environment' });
   return w;
@@ -65,12 +71,23 @@ describe('recording', () => {
     const { log } = playOneLeg(tmpFile());
     const e = log.all();
     expect(e).toHaveLength(8);
-    expect(e[3]).toMatchObject({ seq: 4, ok: false, error: 'wrong_phase', agent_id: JACE, mission_id: M, phase: 'field:1' });
+    expect(e[3]).toMatchObject({ seq: 4, ok: false, error: 'wrong_phase', agent_id: JACE, mission_id: M, phase: 'checkpoint:1', checkpoint: 1 });
+    // Where and when each answer was given: needed to check a listed claim (seasonal spec §7).
+    expect(e[0]!.context).toBeNull();
+    expect(e[4]!.context).toEqual({ node_id: 'node_drift_market', time_of_day: 'day', weather: 'clear' });
     for (const x of e) {
       expect(Object.keys(x)).toEqual(expect.arrayContaining(['agent_id', 'mission_id', 'phase', 'request_hash', 'response_hash', 'at', 'prev_hash', 'hash']));
     }
     expect(e[0]!.prev_hash).toBe(GENESIS);
     expect(log.head()).toBe(e.at(-1)!.hash);
+  });
+
+  it("a probe at another player's mission records nothing about that mission", () => {
+    const w = world(tmpFile());
+    w.commission(); // exists, but is not in this probing session's grants
+    w.session.missions.delete(M);
+    w.call('look', { mission_id: M });
+    expect(w.log.all().at(-1)).toMatchObject({ ok: false, error: 'unknown_id', phase: 'pre_departure:0', checkpoint: 0, context: null });
   });
 
   it('stores no prose and no raw player id', () => {
@@ -154,6 +171,9 @@ describe('query: did agent X receive fact F on mission M?', () => {
     const { log } = playOneLeg(tmpFile());
     expect(log.received(JACE, M, { intel_class: 'environment', hazard_code: 'sandstorm' })).toHaveLength(4);
     expect(log.received(JACE, M, { intel_class: 'environment', hazard_code: 'sandstorm', severity: 'lethal' })).toEqual([]);
+    expect(log.received(JACE, M, { intel_class: 'environment', hazard_code: 'sandstorm', node_id: 'node_drift_market', time_of_day: 'day' })).toHaveLength(4);
+    expect(log.received(JACE, M, { intel_class: 'environment', hazard_code: 'sandstorm', node_id: 'node_drift_market', time_of_day: 'night' })).toEqual([]);
+    expect(log.received(JACE, M, { intel_class: 'environment', hazard_code: 'sandstorm', node_id: 'node_shaft_seven' })).toEqual([]);
     expect(log.received(JACE, M, { observation_id: 'obs_a1b2c3d4' })[0]!.seq).toBe(5);
     expect(log.received(JACE, 'msn_otherrun001', { intel_class: 'environment', hazard_code: 'sandstorm' })).toEqual([]);
     expect(log.received('agt_someoneelse', M, { intel_class: 'environment', hazard_code: 'sandstorm' })).toEqual([]);
@@ -175,17 +195,16 @@ describe('caps survive a restart', () => {
     expect(rebuilt.queries.get(1)).toBe(4);
     expect(rebuilt.calls).toEqual(live.calls);
     expect([...rebuilt.listings.keys()]).toEqual(['lst_cheap0001']);
-    expect([...rebuilt.observed]).toEqual(['environment:sandstorm']);
+    expect([...rebuilt.observed]).toEqual(['node_drift_market:day:clear:environment:sandstorm']);
   });
 
-  it('a restarted server still refuses the 11th query of the leg', () => {
+  it('a restarted server still refuses the 11th query at the checkpoint', () => {
     const file = tmpFile();
     const a = playOneLeg(file);
     for (let i = 0; i < 6; i++) a.call('query_environment', { mission_id: M, aspect: 'locals' });
 
-    const b = world(file, T0 + H);
-    b.svc.commission({ mission_id: M, season_id: 'ssn_s01hollow', stake: 50 }); // same mission log, same timing
-    b.clock.t = T0 + H;
+    const b = world(file);
+    b.commission(); // same mission log, same timing
     b.session.missions.set(M, b.log.rebuildGrant('ses_jace', M, newGrant({ loadout_budget: 10, spend_cap: 100 })));
     const r = b.call('query_environment', { mission_id: M, aspect: 'locals' });
     expect(r).toMatchObject({ ok: false, error: 'query_limit_reached' });

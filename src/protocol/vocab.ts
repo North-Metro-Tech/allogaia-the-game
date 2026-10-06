@@ -26,16 +26,6 @@ export const LOADOUT_AXIS_MAX = 5;
 export const STASH_CAP = 100;
 export const CRAFTS_PER_PREP = 4;
 
-/** Routine field actions under delegated authority (ADR-CG-008). */
-export const FIELD_ACTIONS = ['navigate', 'scan', 'investigate', 'analyze'] as const;
-
-/** The three decision points of a mission (mission-structure-spec.md §3). */
-export const DECISION_POINTS = ['approach', 'engage', 'extract'] as const;
-
-/** Three typed options plus the always-available Withdraw (mission-structure-spec.md §3). */
-export const DECISION_OPTIONS = ['cautious', 'balanced', 'committed', 'withdraw'] as const;
-
-export const RISK_BANDS = ['low', 'medium', 'high'] as const;
 export const CONFIDENCE = ['low', 'medium', 'high'] as const;
 
 /** Why the agent recommends what it does. Codes, not prose: the player UI renders them in character. */
@@ -61,9 +51,8 @@ export const UNCERTAINTY_REASONS = [
   'low_confidence',
 ] as const;
 
-export const FIELD_OUTCOMES = ['progressed', 'blocked', 'discovered', 'nothing_found'] as const;
-
-export const MISSION_PHASES = ['pre_departure', 'field', 'decision', 'resolved', 'debrief'] as const;
+/** Where a route mission is, as the agent sees it (seasonal spec §5). */
+export const MISSION_PHASES = ['pre_departure', 'scheduled', 'travelling', 'checkpoint', 'debrief'] as const;
 
 export const OWN_RUN_MATCH = ['match', 'mismatch', 'unchecked'] as const;
 
@@ -78,4 +67,7 @@ export const ERROR_CODES = [
   'approval_required',
   'listing_unavailable',
   'rate_limited',
+  'craft_limit_reached',
+  'insufficient_materials',
+  'pack_capacity_exceeded',
 ] as const;
