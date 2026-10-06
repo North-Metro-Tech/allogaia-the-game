@@ -1,0 +1,213 @@
+import { createHash } from 'node:crypto';
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { Gate } from '../../src/authz/gate';
+import { newGrant, type Session } from '../../src/authz/session';
+import { canonical, DmLog, GENESIS, scheduleChainCheck } from '../../src/dmlog/dmlog';
+import { MissionService } from '../../src/mission/service';
+import { MemoryEventStore } from '../../src/mission/store';
+import { PROTOCOL, type ToolCallT } from '../../src/protocol/agentTools';
+
+const H = 60 * 60 * 1000;
+const T0 = Date.UTC(2026, 9, 5);
+const M = 'msn_jacerun0001';
+const JACE = 'agt_jacecalder';
+const KEY = 'player-pseudonym-key';
+
+const obs = (id: string, intel_class: string, hazard_code: string, severity = 'high') => ({ observation_id: id, claim: { intel_class, hazard_code, severity }, attested: true });
+
+const oracle = (call: ToolCallT): unknown => {
+  switch (call.tool) {
+    case 'list_intel': return { listings: [{ listing_id: 'lst_cheap0001', intel_class: 'locals', claim_count: 1, price: 30, passport: { age_hours: 1, shifts_since: 0, first_hand: true, own_run_match: 'match', buyer_hits: 0, buyer_misses: 0, corroboration: 0, seller_accuracy: 1, bond: 0 } }] };
+    case 'buy_intel': return { packet: { packet_id: 'pkt_q8w2e4r6', season_id: 'ssn_s01hollow', first_hand: true, observed_at_s: 1, shifts_since: 0, claims: [{ intel_class: 'locals', hazard_code: 'claim_jumpers', severity: 'moderate' }] }, spent: 30, spend_remaining: 70 };
+    case 'query_environment': return { observations: [obs('obs_a1b2c3d4', 'environment', 'sandstorm', 'moderate')], queries_remaining: 9 };
+    case 'query_public_lore': return { topic_id: call.args.topic_id, oracle_text: 'Valcore holds court in a converted mining complex.', related: [] };
+    default: return { parked: true };
+  }
+};
+
+function world(file: string, start = T0) {
+  const clock = { t: start };
+  const store = new MemoryEventStore();
+  const svc = new MissionService({ store, now: () => clock.t, secret: 's' });
+  const log = new DmLog({ file, playerKey: KEY });
+  const gate = new Gate({
+    mission: (id) => (store.read(id).length ? svc.get(id) : null),
+    lore: new Map([['lore_valcorecourt', 0]]),
+    now: () => clock.t,
+    logDenial: () => {},
+    dmLog: log,
+  });
+  const session: Session = { session_id: 'ses_jace', player_id: 'player_aaron', agent_id: JACE, clearance: 0, missions: new Map([[M, newGrant({ loadout_budget: 10, spend_cap: 100 })]]) };
+  let n = 0;
+  const call = (tool: string, args: Record<string, unknown>) =>
+    gate.handle({ protocol: PROTOCOL, call_id: `call_${String(++n).padStart(8, '0')}`, tool, args }, session, oracle);
+  return { clock, svc, log, session, call };
+}
+
+const tmpFile = () => join(mkdtempSync(join(tmpdir(), 'allogaia-dmlog-')), 'dm.jsonl');
+
+function playOneLeg(file: string) {
+  const w = world(file);
+  w.call('list_intel', { mission_id: M });
+  w.call('buy_intel', { mission_id: M, listing_id: 'lst_cheap0001', max_price: 30 });
+  w.call('query_public_lore', { topic_id: 'lore_valcorecourt' });
+  w.svc.commission({ mission_id: M, season_id: 'ssn_s01hollow', stake: 50 });
+  w.call('list_intel', { mission_id: M }); // refused: wrong phase
+  for (let i = 0; i < 4; i++) w.call('query_environment', { mission_id: M, aspect: 'environment' });
+  return w;
+}
+
+describe('recording', () => {
+  it('logs every answer, refusals included, with the required fields', () => {
+    const { log } = playOneLeg(tmpFile());
+    const e = log.all();
+    expect(e).toHaveLength(8);
+    expect(e[3]).toMatchObject({ seq: 4, ok: false, error: 'wrong_phase', agent_id: JACE, mission_id: M, phase: 'field:1' });
+    for (const x of e) {
+      expect(Object.keys(x)).toEqual(expect.arrayContaining(['agent_id', 'mission_id', 'phase', 'request_hash', 'response_hash', 'at', 'prev_hash', 'hash']));
+    }
+    expect(e[0]!.prev_hash).toBe(GENESIS);
+    expect(log.head()).toBe(e.at(-1)!.hash);
+  });
+
+  it('stores no prose and no raw player id', () => {
+    const file = tmpFile();
+    playOneLeg(file);
+    const text = readFileSync(file, 'utf8');
+    expect(text).not.toContain('Valcore holds court');
+    expect(text).not.toContain('player_aaron');
+    expect(text).toContain(new DmLog({ playerKey: KEY }).playerRef('player_aaron'));
+  });
+});
+
+describe('tamper evidence', () => {
+  const lines = (file: string) => readFileSync(file, 'utf8').trimEnd().split('\n');
+  const rewrite = (file: string, ls: string[]) => writeFileSync(file, `${ls.join('\n')}\n`);
+
+  it('the untouched chain verifies', () => {
+    const file = tmpFile();
+    const { log } = playOneLeg(file);
+    expect(log.check()).toEqual({ ok: true, length: 8, head: log.head() });
+  });
+
+  it('editing one fact breaks the chain at that entry', () => {
+    const file = tmpFile();
+    const { log } = playOneLeg(file);
+    const ls = lines(file);
+    ls[5] = ls[5]!.replace('"severity":"moderate"', '"severity":"lethal"');
+    rewrite(file, ls);
+    expect(log.check()).toMatchObject({ ok: false, broken_at: 6 });
+  });
+
+  it('deleting or reordering entries is caught', () => {
+    const a = tmpFile();
+    const la = playOneLeg(a).log;
+    const ls = lines(a);
+    rewrite(a, [...ls.slice(0, 2), ...ls.slice(3)]);
+    expect(la.check().ok).toBe(false);
+
+    const b = tmpFile();
+    const lb = playOneLeg(b).log;
+    const ls2 = lines(b);
+    rewrite(b, [ls2[1]!, ls2[0]!, ...ls2.slice(2)]);
+    expect(lb.check().ok).toBe(false);
+  });
+
+  it('re-hashing an edited entry still breaks the next link', () => {
+    const file = tmpFile();
+    const { log } = playOneLeg(file);
+    const entries = lines(file).map((l) => JSON.parse(l));
+    entries[1].result.spent = 1; // lie about the price paid, then recompute that entry's own hash
+    const { hash: _h, ...body } = entries[1];
+    entries[1].hash = createHash('sha256').update(canonical(body)).digest('hex');
+    rewrite(file, entries.map((e) => JSON.stringify(e)));
+    expect(log.check()).toMatchObject({ ok: false, broken_at: 3, reason: 'prev_hash does not match' });
+  });
+
+  it('a tampered file refuses to load; a torn final write is dropped', () => {
+    const tampered = tmpFile();
+    playOneLeg(tampered);
+    rewrite(tampered, lines(tampered).slice(1));
+    expect(() => new DmLog({ file: tampered, playerKey: KEY })).toThrow(/failed verification/);
+
+    const torn = tmpFile();
+    const head = playOneLeg(torn).log.head();
+    appendFileSync(torn, '{"seq":9,"at":');
+    expect(new DmLog({ file: torn, playerKey: KEY }).head()).toBe(head);
+  });
+
+  it('a reloaded log continues the same chain', () => {
+    const file = tmpFile();
+    const head = playOneLeg(file).log.head();
+    const w = world(file, T0 + H);
+    w.call('raise_uncertainty', { mission_id: M, reason: 'low_confidence' });
+    expect(w.log.all().at(-1)).toMatchObject({ seq: 9, prev_hash: head });
+    expect(w.log.check().ok).toBe(true);
+  });
+});
+
+describe('query: did agent X receive fact F on mission M?', () => {
+  it('returns the evidence when it did, and nothing when it did not', () => {
+    const { log } = playOneLeg(tmpFile());
+    expect(log.received(JACE, M, { intel_class: 'environment', hazard_code: 'sandstorm' })).toHaveLength(4);
+    expect(log.received(JACE, M, { intel_class: 'environment', hazard_code: 'sandstorm', severity: 'lethal' })).toEqual([]);
+    expect(log.received(JACE, M, { observation_id: 'obs_a1b2c3d4' })[0]!.seq).toBe(5);
+    expect(log.received(JACE, 'msn_otherrun001', { intel_class: 'environment', hazard_code: 'sandstorm' })).toEqual([]);
+    expect(log.received('agt_someoneelse', M, { intel_class: 'environment', hazard_code: 'sandstorm' })).toEqual([]);
+  });
+
+  it('intel bought from a player is testimony, not a fact the oracle gave', () => {
+    const { log } = playOneLeg(tmpFile());
+    expect(log.received(JACE, M, { intel_class: 'locals', hazard_code: 'claim_jumpers' })).toEqual([]);
+  });
+});
+
+describe('caps survive a restart', () => {
+  it('rebuilds spend, queries and issued ids from the log', () => {
+    const file = tmpFile();
+    const before = playOneLeg(file);
+    const rebuilt = new DmLog({ file, playerKey: KEY }).rebuildGrant('ses_jace', M, newGrant({ loadout_budget: 10, spend_cap: 100 }));
+    const live = before.session.missions.get(M)!;
+    expect(rebuilt.spent).toBe(30);
+    expect(rebuilt.queries.get(1)).toBe(4);
+    expect(rebuilt.calls).toEqual(live.calls);
+    expect([...rebuilt.listings.keys()]).toEqual(['lst_cheap0001']);
+    expect([...rebuilt.observed]).toEqual(['environment:sandstorm']);
+  });
+
+  it('a restarted server still refuses the 11th query of the leg', () => {
+    const file = tmpFile();
+    const a = playOneLeg(file);
+    for (let i = 0; i < 6; i++) a.call('query_environment', { mission_id: M, aspect: 'locals' });
+
+    const b = world(file, T0 + H);
+    b.svc.commission({ mission_id: M, season_id: 'ssn_s01hollow', stake: 50 }); // same mission log, same timing
+    b.clock.t = T0 + H;
+    b.session.missions.set(M, b.log.rebuildGrant('ses_jace', M, newGrant({ loadout_budget: 10, spend_cap: 100 })));
+    const r = b.call('query_environment', { mission_id: M, aspect: 'locals' });
+    expect(r).toMatchObject({ ok: false, error: 'query_limit_reached' });
+  });
+});
+
+describe('scheduled check', () => {
+  it('raises an alarm on the first check after the file is tampered with', () => {
+    vi.useFakeTimers();
+    try {
+      const file = tmpFile();
+      const { log } = playOneLeg(file);
+      const alarms: unknown[] = [];
+      const stop = scheduleChainCheck(log, 60_000, (v) => alarms.push(v));
+      vi.advanceTimersByTime(60_000);
+      expect(alarms).toEqual([]);
+      writeFileSync(file, readFileSync(file, 'utf8').replace('"spent":30', '"spent":3'));
+      vi.advanceTimersByTime(60_000);
+      expect(alarms).toEqual([expect.objectContaining({ ok: false, broken_at: 2 })]);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

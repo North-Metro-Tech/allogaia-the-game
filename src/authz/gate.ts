@@ -18,6 +18,8 @@ export interface GateDeps {
   now: () => number;
   /** Append-only denial log. The reason is recorded here and nowhere else. */
   logDenial: (e: DenialEntry) => void;
+  /** Hash-chained record of every oracle answer (NOR-499). */
+  dmLog?: { record(e: { session: Session; call: ToolCallT; response: ToolResultT; window: string; leg: number; at: number }): void };
 }
 
 type Execute = (call: ToolCallT) => unknown;
@@ -42,7 +44,7 @@ export class Gate {
     const verdict = authorise(call, ctx);
     if (!verdict.ok) {
       this.log(session, now, call, verdict.reason);
-      return fail(call, PUBLIC_ERROR[verdict.reason]);
+      return this.answer(session, call, fail(call, PUBLIC_ERROR[verdict.reason]), now);
     }
 
     const missionId = 'mission_id' in call.args ? call.args.mission_id : null;
@@ -54,15 +56,20 @@ export class Gate {
     } catch (err) {
       if (!(err instanceof MissionError)) throw err;
       this.log(session, now, call, `mission_${err.code}`);
-      return fail(call, err.code === 'approval_required' ? 'approval_required' : 'wrong_phase');
+      return this.answer(session, call, fail(call, err.code === 'approval_required' ? 'approval_required' : 'wrong_phase'), now);
     }
     // The oracle is trusted, but its output still has to match the contract:
     // this is what keeps narrative or stray fields from leaking to an agent.
     const response = ToolResult.parse({ protocol: PROTOCOL, call_id: call.call_id, tool: call.tool, ok: true, result });
-    if (grant) {
-      commit(call, grant, phaseWindow(before), before);
-      register(grant, result);
-    }
+    if (grant) applySuccess(call, result, grant, phaseWindow(before), before?.leg ?? 0);
+    this.deps.dmLog?.record({ session, call, response, window: phaseWindow(before), leg: before?.leg ?? 0, at: now });
+    return response;
+  }
+
+  /** Every answer to a well-formed call, refusals included, goes on the DM response log (NOR-499). */
+  private answer(session: Session, call: ToolCallT, response: ToolResultT, at: number): ToolResultT {
+    const m = 'mission_id' in call.args ? this.deps.mission(call.args.mission_id) : null;
+    this.deps.dmLog?.record({ session, call, response, window: phaseWindow(m), leg: m?.leg ?? 0, at });
     return response;
   }
 
@@ -95,8 +102,17 @@ function toolOf(raw: unknown): ToolCallT['tool'] {
     : 'raise_uncertainty';
 }
 
+/**
+ * Everything a successful call changes in the session grant. Also used to
+ * rebuild a grant by replaying the DM response log, so caps survive restarts.
+ */
+export function applySuccess(call: ToolCallT, result: unknown, grant: MissionGrant, window: string, leg: number): void {
+  commit(call, grant, window, leg);
+  register(grant, result);
+}
+
 /** Counters move only after a call succeeds. `window` is the phase window the call was made in. */
-function commit(call: ToolCallT, grant: MissionGrant, window: string, before: MissionState | null): void {
+function commit(call: ToolCallT, grant: MissionGrant, window: string, leg: number): void {
   grant.calls.set(window, (grant.calls.get(window) ?? 0) + 1);
   switch (call.tool) {
     case 'buy_intel':
@@ -105,11 +121,9 @@ function commit(call: ToolCallT, grant: MissionGrant, window: string, before: Mi
     case 'set_loadout':
       grant.loadout_set = true;
       return;
-    case 'query_environment': {
-      const leg = before?.leg ?? 0;
+    case 'query_environment':
       grant.queries.set(leg, (grant.queries.get(leg) ?? 0) + 1);
       return;
-    }
     case 'submit_decision':
       if (call.args.authority.kind === 'player_approval') grant.approvals.get(call.args.authority.approval_id)!.used = true;
       return;

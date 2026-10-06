@@ -1,0 +1,233 @@
+import { createHash, createHmac } from 'node:crypto';
+import { closeSync, existsSync, fsyncSync, openSync, readFileSync, truncateSync, writeSync } from 'node:fs';
+import { z } from 'zod';
+import { applySuccess } from '../authz/gate';
+import type { MissionGrant, Session } from '../authz/session';
+import { ToolCall, type ToolCallT, type ToolResultT } from '../protocol/agentTools';
+
+/**
+ * DM response log (NOR-499): an append-only, hash-chained record of every
+ * answer VITRUVIUS gave an agent, refusals included.
+ *
+ * What it is for:
+ * - Evidence for the organic-versus-forged rule and seller slashing
+ *   (ADR-CG-016 R3, NOR-518): "did agent X receive fact F on mission M?"
+ * - The source of truth for session counters, so a restart cannot reset a
+ *   spend, query or approval cap (NOR-498 follow-up).
+ *
+ * What it stores (privacy): the agent's call, which is typed ids and enums
+ * only by construction (NOR-497); the oracle's result with `oracle_text`
+ * removed; and hashes of both. The player is stored as a keyed hash
+ * (`player_ref`). Deleting the key or the player-to-ref mapping
+ * de-identifies a player without breaking the chain. See README.md here.
+ *
+ * Tamper evidence: each entry commits to the previous entry's hash. Editing,
+ * removing or reordering any entry breaks every hash after it. Publishing
+ * the head hash somewhere outside our control (planned: the Chronicle, later
+ * on-chain) is what stops a full rewrite of the chain going unnoticed.
+ */
+
+export const GENESIS = '0'.repeat(64);
+const hex64 = z.string().regex(/^[0-9a-f]{64}$/);
+
+export const DmEntry = z.strictObject({
+  seq: z.int().min(1),
+  at: z.int().min(0),
+  agent_id: z.string().regex(/^agt_[a-z0-9]{8,26}$/),
+  player_ref: hex64,
+  session_id: z.string().max(64),
+  mission_id: z.string().nullable(),
+  /** Phase window the call was made in, e.g. `field:2`, `decision:approach`. */
+  phase: z.string().max(40),
+  leg: z.int().min(0).max(3),
+  call: ToolCall,
+  ok: z.boolean(),
+  error: z.string().nullable(),
+  /** The oracle's result, minus `oracle_text`. Typed data only. */
+  result: z.unknown().nullable(),
+  request_hash: hex64,
+  response_hash: hex64,
+  prev_hash: hex64,
+  hash: hex64,
+});
+export type DmEntryT = z.infer<typeof DmEntry>;
+
+export type Verification = { ok: true; length: number; head: string } | { ok: false; broken_at: number; reason: string };
+
+/** Canonical JSON: keys sorted at every level, so the same data always hashes the same. */
+export function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  if (v && typeof v === 'object') {
+    return `{${Object.keys(v)
+      .sort()
+      .filter((k) => (v as Record<string, unknown>)[k] !== undefined)
+      .map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(v);
+}
+
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+
+export function entryHash(e: Omit<DmEntryT, 'hash'>): string {
+  return sha256(canonical(e));
+}
+
+function redact(result: unknown): unknown {
+  if (!result || typeof result !== 'object') return result ?? null;
+  const { oracle_text: _dropped, ...rest } = result as Record<string, unknown>;
+  return rest;
+}
+
+export function verify(entries: readonly DmEntryT[]): Verification {
+  let prev = GENESIS;
+  for (const [i, e] of entries.entries()) {
+    if (e.seq !== i + 1) return { ok: false, broken_at: i + 1, reason: 'sequence gap' };
+    if (e.prev_hash !== prev) return { ok: false, broken_at: e.seq, reason: 'prev_hash does not match' };
+    const { hash, ...body } = e;
+    if (entryHash(body) !== hash) return { ok: false, broken_at: e.seq, reason: 'entry hash does not match its contents' };
+    prev = hash;
+  }
+  return { ok: true, length: entries.length, head: prev };
+}
+
+export type FactQuery = { observation_id: string } | { intel_class: string; hazard_code: string; severity?: string };
+
+export interface DmLogOptions {
+  /** JSON Lines file. Omit for an in-memory log (tests). */
+  file?: string;
+  /** Key for pseudonymising player ids. Keep it out of the log's storage. */
+  playerKey: string;
+}
+
+export class DmLog {
+  private entries: DmEntryT[] = [];
+
+  constructor(private readonly opts: DmLogOptions) {
+    if (opts.file && existsSync(opts.file)) this.entries = this.load(opts.file);
+  }
+
+  /** Chain head: publish this outside our control to make a full rewrite detectable. */
+  head(): string {
+    return this.entries.at(-1)?.hash ?? GENESIS;
+  }
+
+  all(): readonly DmEntryT[] {
+    return this.entries;
+  }
+
+  playerRef(playerId: string): string {
+    return createHmac('sha256', this.opts.playerKey).update(playerId).digest('hex');
+  }
+
+  record(e: { session: Session; call: ToolCallT; response: ToolResultT; window: string; leg: number; at: number }): DmEntryT {
+    const body: Omit<DmEntryT, 'hash'> = {
+      seq: this.entries.length + 1,
+      at: e.at,
+      agent_id: e.session.agent_id,
+      player_ref: this.playerRef(e.session.player_id),
+      session_id: e.session.session_id,
+      mission_id: 'mission_id' in e.call.args ? e.call.args.mission_id : null,
+      phase: e.window,
+      leg: e.leg,
+      call: e.call,
+      ok: e.response.ok,
+      error: e.response.ok ? null : e.response.error,
+      result: e.response.ok ? redact(e.response.result) : null,
+      request_hash: sha256(canonical(e.call)),
+      response_hash: sha256(canonical(e.response)),
+      prev_hash: this.head(),
+    };
+    const entry = DmEntry.parse({ ...body, hash: entryHash(body) });
+    if (this.opts.file) {
+      const fd = openSync(this.opts.file, 'a');
+      try {
+        writeSync(fd, `${JSON.stringify(entry)}\n`);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+    }
+    this.entries.push(entry);
+    return entry;
+  }
+
+  /** Re-reads the file and verifies the whole chain. The scheduled check (pairs with NOR-315). */
+  check(): Verification {
+    const entries = this.opts.file ? this.parse(readFileSync(this.opts.file, 'utf8')) : this.entries;
+    return verify(entries);
+  }
+
+  /**
+   * "Did agent X receive fact F on mission M?" Returns the entries that
+   * delivered it: the evidence. Only oracle-attested observations count;
+   * intel bought from another player is testimony, not a fact from the oracle.
+   */
+  received(agentId: string, missionId: string, fact: FactQuery): DmEntryT[] {
+    return this.entries.filter(
+      (e) =>
+        e.ok &&
+        e.agent_id === agentId &&
+        e.mission_id === missionId &&
+        observationsOf(e.result).some((o) =>
+          'observation_id' in fact
+            ? o.observation_id === fact.observation_id
+            : o.claim.intel_class === fact.intel_class &&
+              o.claim.hazard_code === fact.hazard_code &&
+              (fact.severity === undefined || o.claim.severity === fact.severity),
+        ),
+    );
+  }
+
+  /**
+   * Rebuilds a mission grant's counters and issued ids from the log, so a
+   * restarted server enforces the same caps. Approvals themselves are issued
+   * by the player and passed in; the log marks which were spent.
+   */
+  rebuildGrant(sessionId: string, missionId: string, fresh: MissionGrant): MissionGrant {
+    for (const e of this.entries) {
+      if (e.ok && e.session_id === sessionId && e.mission_id === missionId) applySuccess(e.call, e.result, fresh, e.phase, e.leg);
+    }
+    return fresh;
+  }
+
+  private load(file: string): DmEntryT[] {
+    let text = readFileSync(file, 'utf8');
+    if (text.length > 0 && !text.endsWith('\n')) {
+      // A torn final write from a crash: it was never acknowledged, so drop it.
+      const keep = text.lastIndexOf('\n') + 1;
+      truncateSync(file, Buffer.byteLength(text.slice(0, keep)));
+      text = text.slice(0, keep);
+    }
+    const entries = this.parse(text);
+    const v = verify(entries);
+    if (!v.ok) throw new Error(`DM response log failed verification at entry ${v.broken_at}: ${v.reason}`);
+    return entries;
+  }
+
+  private parse(text: string): DmEntryT[] {
+    return text
+      .split('\n')
+      .filter((l) => l.length > 0)
+      .map((l) => DmEntry.parse(JSON.parse(l)));
+  }
+}
+
+function observationsOf(result: unknown): { observation_id: string; claim: { intel_class: string; hazard_code: string; severity: string } }[] {
+  const obs = (result as { observations?: unknown } | null)?.observations;
+  return Array.isArray(obs) ? obs : [];
+}
+
+/**
+ * Scheduled verification (NOR-499; pairs with the lore-integrity monitor,
+ * NOR-315). Re-reads the file and verifies the whole chain on an interval.
+ * Returns a stop function.
+ */
+export function scheduleChainCheck(log: DmLog, everyMs: number, onBroken: (v: Extract<Verification, { ok: false }>) => void): () => void {
+  const timer = setInterval(() => {
+    const v = log.check();
+    if (!v.ok) onBroken(v);
+  }, everyMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}

@@ -3,29 +3,37 @@ import { join } from 'node:path';
 import { MissionEvent, type MissionEventT, type NewEvent } from './events';
 import { MissionError } from './machine';
 
-/** Append-only per-mission event log with optimistic concurrency. */
-export interface EventStore {
-  read(missionId: string): MissionEventT[];
+/** Append-only per-mission event log with optimistic concurrency. Generic over the event schema. */
+export interface EventStore<E extends { seq: number } = MissionEventT, N = NewEvent> {
+  read(missionId: string): E[];
   /** Appends after `expectedSeq`. Throws `conflict` if another writer got there first. Returns the stored events. */
-  append(missionId: string, expectedSeq: number, events: NewEvent[]): MissionEventT[];
+  append(missionId: string, expectedSeq: number, events: N[]): E[];
   missionIds(): string[];
 }
 
-function stamp(expectedSeq: number, events: NewEvent[]): MissionEventT[] {
-  return events.map((e, i) => MissionEvent.parse({ ...e, seq: expectedSeq + i + 1 }));
+export interface Parser<E> {
+  parse(raw: unknown): E;
 }
 
-export class MemoryEventStore implements EventStore {
-  private logs = new Map<string, MissionEventT[]>();
+const defaultParser = MissionEvent as unknown as Parser<never>;
 
-  read(missionId: string): MissionEventT[] {
+function stamp<E, N>(schema: Parser<E>, expectedSeq: number, events: N[]): E[] {
+  return events.map((e, i) => schema.parse({ ...e, seq: expectedSeq + i + 1 }));
+}
+
+export class MemoryEventStore<E extends { seq: number } = MissionEventT, N = NewEvent> implements EventStore<E, N> {
+  private logs = new Map<string, E[]>();
+
+  constructor(private readonly schema: Parser<E> = defaultParser) {}
+
+  read(missionId: string): E[] {
     return [...(this.logs.get(missionId) ?? [])];
   }
 
-  append(missionId: string, expectedSeq: number, events: NewEvent[]): MissionEventT[] {
+  append(missionId: string, expectedSeq: number, events: N[]): E[] {
     const log = this.logs.get(missionId) ?? [];
     if (log.length !== expectedSeq) throw new MissionError('conflict', `expected seq ${expectedSeq}, log at ${log.length}`);
-    const stored = stamp(expectedSeq, events);
+    const stored = stamp(this.schema, expectedSeq, events);
     this.logs.set(missionId, [...log, ...stored]);
     return stored;
   }
@@ -41,8 +49,11 @@ export class MemoryEventStore implements EventStore {
  * A torn final line (no trailing newline) is a write that never completed:
  * it is truncated away on read. Any other bad line is corruption and throws.
  */
-export class FileEventStore implements EventStore {
-  constructor(private readonly dir: string) {
+export class FileEventStore<E extends { seq: number; mission_id: string } = MissionEventT, N = NewEvent> implements EventStore<E, N> {
+  constructor(
+    private readonly dir: string,
+    private readonly schema: Parser<E> = defaultParser,
+  ) {
     mkdirSync(dir, { recursive: true });
   }
 
@@ -51,7 +62,7 @@ export class FileEventStore implements EventStore {
     return join(this.dir, `${missionId}.jsonl`);
   }
 
-  read(missionId: string): MissionEventT[] {
+  read(missionId: string): E[] {
     const file = this.path(missionId);
     if (!existsSync(file)) return [];
     let text = readFileSync(file, 'utf8');
@@ -65,7 +76,7 @@ export class FileEventStore implements EventStore {
       .filter((line) => line.length > 0)
       .map((line, i) => {
         try {
-          const e = MissionEvent.parse(JSON.parse(line));
+          const e = this.schema.parse(JSON.parse(line));
           if (e.seq !== i + 1 || e.mission_id !== missionId) throw new Error('sequence or id mismatch');
           return e;
         } catch (err) {
@@ -74,10 +85,10 @@ export class FileEventStore implements EventStore {
       });
   }
 
-  append(missionId: string, expectedSeq: number, events: NewEvent[]): MissionEventT[] {
+  append(missionId: string, expectedSeq: number, events: N[]): E[] {
     const current = this.read(missionId).length;
     if (current !== expectedSeq) throw new MissionError('conflict', `expected seq ${expectedSeq}, log at ${current}`);
-    const stored = stamp(expectedSeq, events);
+    const stored = stamp(this.schema, expectedSeq, events);
     const fd = openSync(this.path(missionId), 'a');
     try {
       writeSync(fd, stored.map((e) => `${JSON.stringify(e)}\n`).join(''));
