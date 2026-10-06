@@ -23,6 +23,8 @@ brain (untrusted) ──unknown──▶ CapabilityApi ──Action──▶ Wor
 | `src/mission/` | Mission state machine on a durable event log (NOR-500). Server-side: state is a fold over the log, time-driven transitions are deterministic, and a restarted process resumes from the log. `timeScale` is the test clock. |
 | `src/authz/` | VITRUVIUS authorisation layer (NOR-498). `Gate.handle` is the single door: parse, then authorise against session state, then execute, then commit counters. Denial reasons go to the log only; agents get a coarse public code. |
 | `src/dmlog/` | DM response log (NOR-499): append-only, hash-chained record of every oracle answer. Evidence for forgery checks, and the source for rebuilding session caps after a restart. Privacy and retention notes in its README. |
+| `src/content/` | The authored world and the DM's deterministic lookup (NOR-542, seasonal spec): Helios IV game clock (5 h 40 m day, 8-week year, 4 planetary seasons), solar storms from the season seed, the world format and loader, and `describe` / `encounter` / `discover` / `testRelic`. No model involved. |
+| `content/` | Authored world files. `hollow.sample.json` is placeholder content for The Hollow (NOR-512 replaces it). |
 
 Pinned: `phaser@4.2.1`.
 
