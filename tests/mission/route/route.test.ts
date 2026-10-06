@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { timeOfDay, type Season } from '../../../src/content/calendar';
 import { loadWorld, type WorldT } from '../../../src/content/world';
-import { MissionError } from '../../../src/mission/machine';
+import { MissionError } from '../../../src/mission/errors';
 import { RouteEvent, type NewRouteEvent, type RouteEventT } from '../../../src/mission/route/events';
 import type { RouteState } from '../../../src/mission/route/machine';
 import { MissionQueue, RouteMissionService, type MissionRequestT } from '../../../src/mission/route/service';

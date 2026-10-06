@@ -82,3 +82,14 @@ export function nextTimeOfDay(season: Season, t: number, want: TimeOfDay): numbe
   const dayStart = season.start + heliosDay(season, t) * HELIOS_DAY_MS;
   return want === 'night' ? dayStart + HELIOS_DAY_MS / 2 : dayStart + HELIOS_DAY_MS;
 }
+
+/**
+ * A playtest clock: game time runs `scale` times faster than real time from
+ * the anchor. At 60, a Helios day (5 h 40 m) passes in under 6 minutes.
+ * Everything reads time through `now()`, so the calendar, travel, hold
+ * windows and deadlines all scale together and stay consistent.
+ */
+export function scaledClock(realNow: () => number, scale: number, anchor: { real: number; game: number } = { real: realNow(), game: realNow() }): () => number {
+  if (!(scale > 0)) throw new Error('scale must be positive');
+  return () => anchor.game + Math.floor((realNow() - anchor.real) * scale);
+}

@@ -1,10 +1,9 @@
 import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, truncateSync, writeSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { MissionEvent, type MissionEventT, type NewEvent } from './events';
-import { MissionError } from './machine';
+import { MissionError } from './errors';
 
 /** Append-only per-stream event log (one stream per mission, or per player's stash) with optimistic concurrency. Generic over the event schema. */
-export interface EventStore<E extends { seq: number } = MissionEventT, N = NewEvent> {
+export interface EventStore<E extends { seq: number }, N> {
   read(missionId: string): E[];
   /** Appends after `expectedSeq`. Throws `conflict` if another writer got there first. Returns the stored events. */
   append(missionId: string, expectedSeq: number, events: N[]): E[];
@@ -15,16 +14,14 @@ export interface Parser<E> {
   parse(raw: unknown): E;
 }
 
-const defaultParser = MissionEvent as unknown as Parser<never>;
-
 function stamp<E, N>(schema: Parser<E>, expectedSeq: number, events: N[]): E[] {
   return events.map((e, i) => schema.parse({ ...e, seq: expectedSeq + i + 1 }));
 }
 
-export class MemoryEventStore<E extends { seq: number } = MissionEventT, N = NewEvent> implements EventStore<E, N> {
+export class MemoryEventStore<E extends { seq: number }, N> implements EventStore<E, N> {
   private logs = new Map<string, E[]>();
 
-  constructor(private readonly schema: Parser<E> = defaultParser) {}
+  constructor(private readonly schema: Parser<E>) {}
 
   read(missionId: string): E[] {
     return [...(this.logs.get(missionId) ?? [])];
@@ -58,10 +55,10 @@ const MISSION_KEY: StreamKey<{ mission_id: string }> = { pattern: /^msn_[a-z0-9]
  * A torn final line (no trailing newline) is a write that never completed:
  * it is truncated away on read. Any other bad line is corruption and throws.
  */
-export class FileEventStore<E extends { seq: number } = MissionEventT, N = NewEvent> implements EventStore<E, N> {
+export class FileEventStore<E extends { seq: number }, N> implements EventStore<E, N> {
   constructor(
     private readonly dir: string,
-    private readonly schema: Parser<E> = defaultParser,
+    private readonly schema: Parser<E>,
     private readonly key: StreamKey<E> = MISSION_KEY as unknown as StreamKey<E>,
   ) {
     mkdirSync(dir, { recursive: true });

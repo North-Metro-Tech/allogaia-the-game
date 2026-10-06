@@ -4,61 +4,68 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'rolldown';
 import { describe, expect, it } from 'vitest';
-import type { MissionError } from '../../src/mission/machine';
-import { MissionService } from '../../src/mission/service';
+import type { MissionError } from '../../src/mission/errors';
+import { RouteEvent, type NewRouteEvent, type RouteEventT } from '../../src/mission/route/events';
+import { RouteMissionService } from '../../src/mission/route/service';
 import { FileEventStore } from '../../src/mission/store';
+import { fileURLToPath } from 'node:url';
+import { HOLLOW, loadHollow, MINE, request, season } from './fixtures';
+
+const world = loadHollow();
 
 const H = 60 * 60 * 1000;
-const T0 = Date.UTC(2026, 9, 5);
-const M = 'msn_crashtest01';
-const approve = { kind: 'player_approval', approval_id: 'apr_9z8y7x6w' } as const;
+const T0 = season.start + 30 * 60 * 1000;
+const approve = (n: number) => ({ kind: 'player_approval', approval_id: `apr_crash${String(n).padStart(4, '0')}` }) as const;
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'allogaia-missions-'));
+const fileStore = (dir: string) => new FileEventStore<RouteEventT, NewRouteEvent>(dir, RouteEvent);
 const service = (dir: string, t: number) => {
   const clock = { t };
-  return { clock, svc: new MissionService({ store: new FileEventStore(dir), now: () => clock.t, secret: 'test-secret' }) };
+  return { clock, svc: new RouteMissionService({ store: fileStore(dir), world, season, now: () => clock.t, secret: 'test-secret' }) };
 };
 
 describe('FileEventStore', () => {
   it('drops a torn final write and keeps going', () => {
     const dir = tmp();
-    const { svc } = service(dir, T0);
-    svc.commission({ mission_id: M, season_id: 'ssn_s01hollow', stake: 50 });
-    const file = join(dir, `${M}.jsonl`);
+    service(dir, T0).svc.commission(request(MINE)); // commissioned, arrived, checkpoint_opened
+    const file = join(dir, `${MINE}.jsonl`);
     const before = readFileSync(file, 'utf8');
-    appendFileSync(file, '{"seq":3,"mission_id":"msn_crash'); // crash mid-write
+    appendFileSync(file, '{"seq":4,"mission_id":"msn_crash'); // crash mid-write
 
-    const restarted = service(dir, T0 + 3 * H);
-    expect(restarted.svc.get(M).seq).toBe(2);
+    const restarted = service(dir, T0 + 25 * H); // past the hold window
+    expect(restarted.svc.get(MINE).seq).toBe(3);
     expect(readFileSync(file, 'utf8')).toBe(before);
-    expect(restarted.svc.tick()[0]!.status).toBe('decision_pending');
+    expect(restarted.svc.tick()[0]!.outcome!.reason).toBe('withdrew'); // the missed check-in
   });
 
   it('throws on corruption that is not a torn final write', () => {
     const dir = tmp();
-    service(dir, T0).svc.commission({ mission_id: M, season_id: 'ssn_s01hollow', stake: 50 });
-    const file = join(dir, `${M}.jsonl`);
-    const [first, second] = readFileSync(file, 'utf8').split('\n');
-    writeFileSync(file, `${first}\n${second!.replace('"leg":1', '"leg":2')}\n`);
-    expect(() => service(dir, T0).svc.get(M)).toThrow(/invalid_event|not allowed/);
+    service(dir, T0).svc.commission(request(MINE));
+    const file = join(dir, `${MINE}.jsonl`);
+    const [first, second, third] = readFileSync(file, 'utf8').split('\n');
+    writeFileSync(file, `${first}\n${second!.replace('"node":"node_drift_market"', '"node":"node_red_sand_sea"')}\n${third}\n`);
+    expect(() => service(dir, T0).svc.get(MINE)).toThrow(/not allowed/);
   });
 
   it('rejects a stale writer', () => {
     const dir = tmp();
-    service(dir, T0).svc.commission({ mission_id: M, season_id: 'ssn_s01hollow', stake: 50 });
-    const store = new FileEventStore(dir);
+    service(dir, T0).svc.commission(request(MINE));
     try {
-      store.append(M, 1, []);
+      fileStore(dir).append(MINE, 1, []);
     } catch (e) {
       expect((e as MissionError).code).toBe('conflict');
       return;
     }
     throw new Error('expected a conflict');
   });
+
+  it('refuses a stream id that could escape the directory', () => {
+    expect(() => fileStore(tmp()).read('../../etc/passwd')).toThrow(/bad stream id/);
+  });
 });
 
 describe('crash resilience', () => {
-  it('a mission survives SIGKILL and resumes from its log', async () => {
+  it('a route mission survives SIGKILL and resumes from its log', async () => {
     const dir = tmp();
     const runner = join(dir, 'runner.mjs');
     await build({
@@ -68,7 +75,7 @@ describe('crash resilience', () => {
       logLevel: 'silent',
     });
 
-    const child = spawn(process.execPath, [runner, dir, String(T0)], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const child = spawn(process.execPath, [runner, dir, String(T0), fileURLToPath(HOLLOW)], { stdio: ['ignore', 'pipe', 'inherit'] });
     await new Promise<void>((resolve, reject) => {
       child.stdout.on('data', (b: Buffer) => b.toString().includes('READY') && resolve());
       child.on('exit', (c) => reject(new Error(`runner exited early (${c})`)));
@@ -76,15 +83,17 @@ describe('crash resilience', () => {
     child.kill('SIGKILL');
     await new Promise((r) => child.once('exit', r));
 
-    // Restart: a fresh process-equivalent with no memory, same log, 2 hours later.
-    const { clock, svc } = service(dir, T0 + 5 * H);
-    expect(svc.get(M)).toMatchObject({ status: 'deployed', leg: 2, decisions: [{ point: 'approach', option: 'balanced' }] });
-
-    for (const point of ['engage', 'extract'] as const) {
-      clock.t += 3 * H;
-      svc.tick();
-      svc.decide(M, { point, option: 'cautious', authority: approve });
+    // Restart: a fresh process-equivalent with no memory, same log.
+    const { clock, svc } = service(dir, T0);
+    expect(svc.get(MINE)).toMatchObject({ status: 'travelling', travelling_to: 'node_red_sand_sea' });
+    for (let n = 1; svc.get(MINE).status !== 'resolved' && n < 20; n++) {
+      const s = svc.get(MINE);
+      if (s.status === 'at_checkpoint') svc.decide(MINE, s.checkpoint!.branches.find((b) => b.kind === 'continue')!.branch_id, approve(n));
+      else {
+        clock.t = s.arrive_at ?? clock.t;
+        svc.tick();
+      }
     }
-    expect(svc.get(M).status).toBe('resolved');
+    expect(svc.get(MINE).outcome!.reason).toBe('objective_reached');
   }, 20_000);
 });
