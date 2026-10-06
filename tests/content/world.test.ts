@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Conditions } from '../../src/content/calendar';
-import { describe as describeNode, discover, encounter, testRelic } from '../../src/content/dm';
-import { loadWorld, type WorldT } from '../../src/content/world';
+import { describe as describeNode, encounter, loot } from '../../src/content/dm';
+import { loadWorld } from '../../src/content/world';
 
 const raw = JSON.parse(readFileSync(new URL('../../content/hollow.sample.json', import.meta.url), 'utf8'));
 const world = (() => {
@@ -20,19 +20,30 @@ describe('authored world', () => {
     const offPath = world.nodes.filter((n) => !m.route.includes(n.id));
     expect(m.route).toHaveLength(5);
     expect(offPath.map((n) => n.id)).toEqual(['node_magnificent_court', 'node_crater_ruins']);
-    expect(world.relics[0]!.facets).toHaveLength(3);
+    expect(world.materials).toHaveLength(5);
+    expect(world.recipes).toHaveLength(4);
   });
 
   it('reports every content error at once', () => {
-    const broken = structuredClone(raw) as { edges: unknown[]; relics: { facets: { test: { node: string } }[] }[]; nodes: { encounters: { hazard_code: string }[] }[] };
+    const broken = structuredClone(raw) as { edges: unknown[]; recipes: { cost: Record<string, number> }[]; nodes: { loot: { material: string; min: number; max: number }[] }[] };
     broken.edges.splice(2, 1); // breaks the mission route
-    broken.relics[0]!.facets[0]!.test.node = 'node_nowhere';
+    broken.recipes[0]!.cost = { mat_unobtainium: 1 };
+    broken.nodes[0]!.loot[0]!.min = 9;
     const r = loadWorld(broken);
     expect(r.ok).toBe(false);
     expect(!r.ok && r.errors).toEqual(expect.arrayContaining([
       expect.stringMatching(/no edge node_deepcore_claim -> node_shaft_seven/),
-      expect.stringMatching(/unknown test node node_nowhere/),
+      expect.stringMatching(/rcp_thermal_liner: unknown material mat_unobtainium/),
+      expect.stringMatching(/node_drift_market loot mat_scrap_alloy: min above max/),
     ]));
+  });
+
+  it('a specific counter must match a real hazard code, a broad one an intel class', () => {
+    const bad = structuredClone(raw);
+    bad.recipes[0].matches = 'environment';
+    expect(loadWorld(bad).ok).toBe(false);
+    bad.recipes[0].kind = 'broad';
+    expect(loadWorld(bad).ok).toBe(true);
   });
 
   it('rejects a hazard filed under the wrong class', () => {
@@ -74,22 +85,34 @@ describe('DM lookup', () => {
     expect(quiet / 3000).toBeLessThan(0.27);
   });
 
-  it('the relic is found only at night, at about the authored odds', () => {
-    const day = Array.from({ length: 400 }, (_, i) => discover(world, 'node_crater_ruins', at('day'), SEED, `v${i}`));
-    const night = Array.from({ length: 400 }, (_, i) => discover(world, 'node_crater_ruins', at('night'), SEED, `v${i}`));
-    expect(day.every((d) => d === null)).toBe(true);
-    const found = night.filter((d) => d === 'relic_hollow_lens').length / 400;
-    expect(found).toBeGreaterThan(0.18);
-    expect(found).toBeLessThan(0.32);
+  it('loot follows its table: void shards at the ruins only at night, scrap only by day', () => {
+    const pick = (c: Conditions) => new Set(Array.from({ length: 300 }, (_, i) => loot(world, 'node_crater_ruins', c, SEED, `v${i}`).map((d) => d.material)).flat());
+    expect([...pick(at('night'))]).toEqual(['mat_void_shard']);
+    expect([...pick(at('day'))]).toEqual(['mat_scrap_alloy']);
   });
 
-  it('each relic facet is revealed only by its own test', () => {
-    const t = (node: string, action: string, c: Conditions) => testRelic(world as WorldT, 'relic_hollow_lens', node, action, c).map((f) => f.facet_id);
-    expect(t('node_crater_ruins', 'study', at('night'))).toEqual(['facet_lens_night']);
-    expect(t('node_crater_ruins', 'study', at('day'))).toEqual([]);
-    expect(t('node_red_sand_sea', 'expose', at('day', 'solar_storm'))).toEqual(['facet_lens_storm']);
-    expect(t('node_red_sand_sea', 'expose', at('day'))).toEqual([]);
-    expect(t('node_ancient_chamber', 'carry', at('day'))).toEqual(['facet_lens_chamber']);
-    expect(t('node_ancient_chamber', 'study', at('day'))).toEqual([]);
+  it('drops at about the authored odds and within the authored quantities', () => {
+    const drops = Array.from({ length: 3000 }, (_, i) => loot(world, 'node_drift_market', at('day'), SEED, `v${i}`));
+    const rate = drops.filter((d) => d.length > 0).length / 3000;
+    expect(rate).toBeGreaterThan(0.65); // weight 7 against nothing 3
+    expect(rate).toBeLessThan(0.75);
+    const qty = new Set(drops.flat().map((d) => d.qty));
+    expect([...qty].sort()).toEqual([1, 2, 3]);
+  });
+
+  it('off-path nodes pay better than the path', () => {
+    const mean = (node: string) => Array.from({ length: 2000 }, (_, i) => loot(world, node, at('night'), SEED, `v${i}`)).flat().reduce((a, d) => a + d.qty, 0) / 2000;
+    expect(mean('node_crater_ruins')).toBeGreaterThan(1.5 * mean('node_drift_market')) // about 2.7 a visit against 1.4;
+  });
+
+  it('a hazard that yields adds its material on top of the table', () => {
+    const plain = loot(world, 'node_shaft_seven', at('day'), SEED, 'v1');
+    const withTremor = loot(world, 'node_shaft_seven', at('day'), SEED, 'v1', 'enc_shaft_tremor');
+    expect(withTremor).toEqual([...plain, { material: 'mat_deepcore_ore', qty: 1 }]);
+    expect(loot(world, 'node_shaft_seven', at('day'), SEED, 'v1', 'enc_shaft_lift')).toEqual(plain);
+  });
+
+  it('the same visit always picks up the same loot', () => {
+    expect(loot(world, 'node_red_sand_sea', at('day', 'solar_storm'), SEED, 'msn_x:2')).toEqual(loot(world, 'node_red_sand_sea', at('day', 'solar_storm'), SEED, 'msn_x:2'));
   });
 });

@@ -8,6 +8,7 @@ import { MissionError } from '../../../src/mission/machine';
 import { RouteEvent, type NewRouteEvent, type RouteEventT } from '../../../src/mission/route/events';
 import type { RouteState } from '../../../src/mission/route/machine';
 import { MissionQueue, RouteMissionService, type MissionRequestT } from '../../../src/mission/route/service';
+import { StashEvent, StashService, type NewStashEvent, type StashEventT } from '../../../src/stash/stash';
 import { commit } from '../../../src/mission/resolver';
 import { FileEventStore, MemoryEventStore } from '../../../src/mission/store';
 
@@ -21,14 +22,22 @@ const season: Season = { start: Date.UTC(2026, 9, 6), seed: 'season-1-seed', sol
 const FULL = { survivability: 5, firepower: 5, charisma: 5, resistance: 5, utility: 5 };
 const approve = (n: number) => ({ kind: 'player_approval' as const, approval_id: `apr_test${String(n).padStart(4, '0')}` });
 
-function setup(store = new MemoryEventStore<RouteEventT, NewRouteEvent>(RouteEvent)) {
+function setup(store = new MemoryEventStore<RouteEventT, NewRouteEvent>(RouteEvent), withStash = true) {
   const clock = { t: season.start + 30 * 60 * 1000 }; // daytime
-  const svc = new RouteMissionService({ store, world, season, now: () => clock.t, secret: 'test-secret' });
-  return { clock, svc, store };
+  const stashStore = new MemoryEventStore<StashEventT, NewStashEvent>(StashEvent);
+  const stash = new StashService({ store: stashStore, world, now: () => clock.t });
+  const svc = new RouteMissionService({ store, world, season, now: () => clock.t, secret: 'test-secret', stash: withStash ? stash : undefined });
+  return { clock, svc, store, stash, stashStore };
 }
+type Arrived = Extract<RouteEventT, { type: 'arrived' }>;
+type Resolved = Extract<RouteEventT, { type: 'mission_resolved' }>;
+const arrivals = (x: ReturnType<typeof setup>, id: string) => x.store.read(id).filter((e): e is Arrived => e.type === 'arrived');
+const resolved = (x: ReturnType<typeof setup>, id: string) => x.store.read(id).at(-1) as Resolved;
+/** Seeds a stash directly, as if an earlier run had brought these home. */
+const seedStash = (x: ReturnType<typeof setup>, items: Record<string, number>) => x.stash.settle('player_aaron', 'msn_seeded0000', items);
 
 const req = (mission_id: string, over: Partial<MissionRequestT> = {}): MissionRequestT => ({
-  mission_id, mission_def_id: 'mdef_explore_shaft_seven', season_id: 'ssn_s01hollow', stake: 50,
+  mission_id, mission_def_id: 'mdef_explore_shaft_seven', season_id: 'ssn_s01hollow', player_id: 'player_aaron', stake: 50,
   loadout: FULL, depart: 'now', standing_orders: null, ...over,
 });
 
@@ -96,45 +105,123 @@ describe('route missions', () => {
 });
 
 describe('off the path', () => {
-  /** Detour to the crater ruins at night until some mission's seed turns up the relic. */
-  function findRelic() {
-    for (let i = 0; i < 40; i++) {
-      const id = `msn_relichunt${String(i).padStart(2, '0')}`;
-      const x = setup();
-      x.svc.commission(req(id, { depart: { time_of_day: 'night' } }));
-      x.clock.t = x.svc.get(id).depart_at;
+  /** Night departure, then detour from DeepCore Claim 7 to the Crater Ruins. */
+  function detourToRuins(id: string) {
+    const x = setup();
+    x.svc.commission(req(id, { depart: { time_of_day: 'night' } }));
+    x.clock.t = x.svc.get(id).depart_at;
+    x.svc.tick();
+    const route = ['node_red_sand_sea', 'node_deepcore_claim', 'node_crater_ruins'];
+    for (const to of route) {
+      const b = x.svc.get(id).checkpoint!.branches.find((y) => y.to === to)!;
+      x.svc.decide(id, b.branch_id, approve(route.indexOf(to) + 1));
+      x.clock.t = x.svc.get(id).arrive_at!;
       x.svc.tick();
-      const route = ['node_red_sand_sea', 'node_deepcore_claim', 'node_crater_ruins'];
-      for (const to of route) {
-        const s = x.svc.get(id);
-        const b = s.checkpoint!.branches.find((y) => y.to === to)!;
-        x.svc.decide(id, b.branch_id, approve(route.indexOf(to) + 1));
-        x.clock.t = x.svc.get(id).arrive_at!;
-        x.svc.tick();
-      }
-      const s = x.svc.get(id);
-      if (s.status === 'at_checkpoint' && s.discoveries.includes('relic_hollow_lens')) return { x, id };
     }
-    throw new Error('no seed found the relic in 40 tries');
+    return x;
   }
 
-  it('a detour can find the relic, and testing it at night reveals its night facet', () => {
-    const { x, id } = findRelic();
-    const s = x.svc.get(id);
-    expect(s.node).toBe('node_crater_ruins');
-    expect(s.checkpoint!.branches.some((b) => b.kind === 'return')).toBe(true);
-    // The relic is only found at night, and we test straight away, so it is still night.
-    expect(timeOfDay(season, x.clock.t)).toBe('night');
-    expect(x.svc.testRelic(id, 'relic_hollow_lens', 'study').facets).toEqual(['facet_lens_night']);
-    expect(x.svc.testRelic(id, 'relic_hollow_lens', 'carry').facets.includes('facet_lens_chamber')).toBe(false);
+  it('a night detour to the ruins usually brings back void shards', () => {
+    const hits = Array.from({ length: 10 }, (_, i) => {
+      const id = `msn_ruins${String(i).padStart(5, '0')}`;
+      const x = detourToRuins(id);
+      expect(x.svc.get(id).node).toBe('node_crater_ruins');
+      return arrivals(x, id).at(-1)!.loot.mat_void_shard ?? 0;
+    });
+    expect(hits.filter((n) => n > 0).length).toBeGreaterThan(5); // authored at 9 in 10 visits
   });
 
-  it('failure keeps what was found', () => {
-    const { x, id } = findRelic();
+  it('failure keeps the loot, and it lands in the stash', () => {
+    const id = 'msn_ruins00000';
+    const x = detourToRuins(id);
+    const carried = x.svc.get(id).loot;
+    expect(Object.keys(carried).length).toBeGreaterThan(0);
     const end = drive(x, id, kind('withdraw'));
     expect(end.outcome!.reason).toBe('withdrew');
-    const resolved = x.store.read(id).at(-1) as Extract<RouteEventT, { type: 'mission_resolved' }>;
-    expect(resolved.discoveries).toEqual(['relic_hollow_lens']);
+    expect(resolved(x, id).loot).toEqual(carried);
+    expect(x.stash.get('player_aaron').items).toEqual(carried);
+  });
+});
+
+describe('kit, counters and the pack', () => {
+  const orders = { rule_id: 'rule_keepgoing1', max_risk: 'high' as const };
+  /** The first mission id (from a fixed list) whose run meets the unstable lift at Shaft Seven. */
+  function liftRun(kit: Record<string, number>) {
+    for (let i = 0; i < 60; i++) {
+      const id = `msn_lift${String(i).padStart(6, '0')}`;
+      const x = setup();
+      seedStash(x, { rcp_lift_brace: 2 });
+      x.svc.commission(req(id, { standing_orders: orders, kit }));
+      drive(x, id, () => null);
+      const lift = arrivals(x, id).find((e) => e.encounter?.hazard_code === 'unstable_lift');
+      if (lift) return { x, id, lift };
+    }
+    throw new Error('no seed met the lift');
+  }
+
+  it('a lift brace fires on the unstable lift and cancels its strain; the roll itself is unchanged', () => {
+    const bare = liftRun({});
+    const braced = liftRun({ rcp_lift_brace: 1 });
+    expect(braced.id).toBe(bare.id); // same seed, same rolls
+    expect(braced.lift.encounter).toEqual(bare.lift.encounter);
+    expect(bare.lift.counter_used).toBeNull();
+    expect(braced.lift.counter_used).toBe('rcp_lift_brace');
+    // FULL loadout: high (3) minus utility 5 / 2 = 1 strain; the brace cancels up to 2.
+    expect(bare.x.svc.get(bare.id).strain - braced.x.svc.get(braced.id).strain).toBe(1);
+    expect(resolved(braced.x, braced.id).kit_returned).toEqual({});
+  });
+
+  it('unused counters come home with the loot', () => {
+    const x = setup();
+    seedStash(x, { rcp_dream_ward: 1, rcp_lift_brace: 1 });
+    x.svc.commission(req('msn_kit0000001', { kit: { rcp_dream_ward: 1 } }));
+    expect(x.stash.get('player_aaron').items).toEqual({ rcp_lift_brace: 1 }); // packed out of the stash
+    drive(x, 'msn_kit0000001', kind('withdraw'));
+    expect(resolved(x, 'msn_kit0000001').kit_returned).toEqual({ rcp_dream_ward: 1 });
+    expect(x.stash.get('player_aaron').items).toMatchObject({ rcp_dream_ward: 1, rcp_lift_brace: 1 });
+  });
+
+  it('kit and loot share the pack: a full pack leaves loot behind', () => {
+    const x = setup();
+    seedStash(x, { rcp_thermal_liner: 8 });
+    const lean = { ...FULL, utility: 0 }; // capacity 8
+    x.svc.commission(req('msn_pack000001', { loadout: lean, kit: { rcp_thermal_liner: 8 }, standing_orders: orders }));
+    drive(x, 'msn_pack000001', () => null);
+    const arr = arrivals(x, 'msn_pack000001');
+    for (const a of arr) {
+      if (a.counter_used) continue; // a fired liner frees one unit
+      expect(a.loot).toEqual({});
+    }
+    expect(arr.reduce((n, a) => n + a.left_behind, 0)).toBeGreaterThan(0);
+  });
+
+  it('a kit bigger than the pack is refused; a short stash packs what it has', () => {
+    const x = setup();
+    seedStash(x, { rcp_lift_brace: 1 });
+    const code = (fn: () => unknown) => {
+      try {
+        fn();
+      } catch (e) {
+        return (e as MissionError).code;
+      }
+    };
+    expect(code(() => x.svc.commission(req('msn_pack000002', { loadout: { ...FULL, utility: 0 }, kit: { rcp_lift_brace: 9 } })))).toBe('over_capacity');
+    x.svc.commission(req('msn_pack000003', { kit: { rcp_lift_brace: 3 } }));
+    expect(x.svc.get('msn_pack000003').kit).toEqual({ rcp_lift_brace: 1 });
+  });
+
+  it('a payout lost to a crash is settled on the next tick, exactly once', () => {
+    const store = new MemoryEventStore<RouteEventT, NewRouteEvent>(RouteEvent);
+    const before = setup(store, false); // crashed before the stash write
+    before.svc.commission(req('msn_settle0001'));
+    drive(before, 'msn_settle0001', kind('withdraw'));
+    const after = setup(store);
+    after.clock.t = before.clock.t;
+    after.svc.tick();
+    after.svc.tick();
+    const credits = after.stashStore.read('player_aaron').filter((e) => e.type === 'credited');
+    expect(credits).toHaveLength(1);
+    expect(credits[0]!.items).toEqual(after.svc.get('msn_settle0001').loot);
   });
 });
 
@@ -201,11 +288,6 @@ describe('guards', () => {
     expect(code(() => x.svc.decide('msn_guard00001', detourOrWithdraw.branch_id, { kind: 'hold_expired' }))).toBe('approval_required');
   });
 
-  it('cannot test a relic this run does not hold', () => {
-    const x = setup();
-    x.svc.commission(req('msn_guard00002'));
-    expect(code(() => x.svc.testRelic('msn_guard00002', 'relic_hollow_lens', 'study'))).toBe('wrong_phase');
-  });
 });
 
 describe('queue and restarts', () => {

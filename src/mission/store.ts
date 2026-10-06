@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { MissionEvent, type MissionEventT, type NewEvent } from './events';
 import { MissionError } from './machine';
 
-/** Append-only per-mission event log with optimistic concurrency. Generic over the event schema. */
+/** Append-only per-stream event log (one stream per mission, or per player's stash) with optimistic concurrency. Generic over the event schema. */
 export interface EventStore<E extends { seq: number } = MissionEventT, N = NewEvent> {
   read(missionId: string): E[];
   /** Appends after `expectedSeq`. Throws `conflict` if another writer got there first. Returns the stored events. */
@@ -43,22 +43,32 @@ export class MemoryEventStore<E extends { seq: number } = MissionEventT, N = New
   }
 }
 
+export interface StreamKey<E> {
+  /** Stream ids allowed as file names; anything else is refused. */
+  pattern: RegExp;
+  /** The stream id each event carries, checked on read. */
+  of: (e: E) => string;
+}
+
+const MISSION_KEY: StreamKey<{ mission_id: string }> = { pattern: /^msn_[a-z0-9]{8,26}$/, of: (e) => e.mission_id };
+
 /**
- * One JSON Lines file per mission. Each append is a single write followed
+ * One JSON Lines file per stream (mission by default). Each append is a single write followed
  * by fsync, so a crash leaves either the whole batch or a torn final line.
  * A torn final line (no trailing newline) is a write that never completed:
  * it is truncated away on read. Any other bad line is corruption and throws.
  */
-export class FileEventStore<E extends { seq: number; mission_id: string } = MissionEventT, N = NewEvent> implements EventStore<E, N> {
+export class FileEventStore<E extends { seq: number } = MissionEventT, N = NewEvent> implements EventStore<E, N> {
   constructor(
     private readonly dir: string,
     private readonly schema: Parser<E> = defaultParser,
+    private readonly key: StreamKey<E> = MISSION_KEY as unknown as StreamKey<E>,
   ) {
     mkdirSync(dir, { recursive: true });
   }
 
   private path(missionId: string): string {
-    if (!/^msn_[a-z0-9]{8,26}$/.test(missionId)) throw new MissionError('unknown_mission', 'bad mission id');
+    if (!this.key.pattern.test(missionId)) throw new MissionError('unknown_mission', 'bad stream id');
     return join(this.dir, `${missionId}.jsonl`);
   }
 
@@ -77,7 +87,7 @@ export class FileEventStore<E extends { seq: number; mission_id: string } = Miss
       .map((line, i) => {
         try {
           const e = this.schema.parse(JSON.parse(line));
-          if (e.seq !== i + 1 || e.mission_id !== missionId) throw new Error('sequence or id mismatch');
+          if (e.seq !== i + 1 || this.key.of(e) !== missionId) throw new Error('sequence or id mismatch');
           return e;
         } catch (err) {
           throw new MissionError('log_corrupt', `${missionId} line ${i + 1}: ${(err as Error).message}`);

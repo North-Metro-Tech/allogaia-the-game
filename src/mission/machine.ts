@@ -49,7 +49,16 @@ export interface Timing {
 
 export class MissionError extends Error {
   constructor(
-    readonly code: 'unknown_mission' | 'wrong_phase' | 'approval_required' | 'invalid_event' | 'log_corrupt' | 'conflict',
+    readonly code:
+      | 'unknown_mission'
+      | 'wrong_phase'
+      | 'approval_required'
+      | 'invalid_event'
+      | 'log_corrupt'
+      | 'conflict'
+      | 'over_capacity'
+      | 'insufficient_materials'
+      | 'craft_cap',
     message: string,
   ) {
     super(message);

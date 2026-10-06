@@ -69,22 +69,30 @@ export function encounter(w: WorldT, nodeId: string, c: Conditions, seed: string
   return null;
 }
 
-/** A rare find: 1 in `discovery_odds_in` visits, then a weighted pick of the relics that apply. */
-export function discover(w: WorldT, nodeId: string, c: Conditions, seed: string, visitKey: string): string | null {
-  const n = node(w, nodeId);
-  const live = n.discoveries.filter((d) => matches(d.when, c));
-  if (live.length === 0 || roll(seed, `discovery:${visitKey}:${nodeId}`) >= 1 / n.discovery_odds_in) return null;
-  const total = live.reduce((a, d) => a + d.weight, 0);
-  let r = roll(seed, `discovery-pick:${visitKey}:${nodeId}`) * total;
-  for (const d of live) if ((r -= d.weight) < 0) return d.relic_id;
-  return null;
+export interface Drop {
+  material: string;
+  qty: number;
 }
 
-/** Facets revealed by doing `action` with the relic at `nodeId` under these conditions. */
-export function testRelic(w: WorldT, relicId: string, nodeId: string, action: string, c: Conditions) {
-  const relic = w.relics.find((r) => r.id === relicId);
-  if (!relic) throw new Error(`unknown relic ${relicId}`);
-  return relic.facets
-    .filter((f) => f.test.action === action && f.test.node === nodeId && matches(f.test.when, c))
-    .map((f) => ({ facet_id: f.id, property: f.property }));
+/**
+ * What a visit picks up (loot-and-crafting.md §3): one weighted pick from the
+ * node's loot table under these conditions (or nothing), plus the material
+ * the met encounter yields, if any. Seeded per visit, like `encounter`.
+ */
+export function loot(w: WorldT, nodeId: string, c: Conditions, seed: string, visitKey: string, encounterId: string | null = null): Drop[] {
+  const n = node(w, nodeId);
+  const qty = (label: string, x: { min: number; max: number }) => x.min + Math.floor(roll(seed, `${label}:${visitKey}:${nodeId}`) * (x.max - x.min + 1));
+  const out: Drop[] = [];
+  const live = n.loot.filter((l) => matches(l.when, c));
+  const total = n.loot_nothing_weight + live.reduce((a, l) => a + l.weight, 0);
+  let r = roll(seed, `loot:${visitKey}:${nodeId}`) * total;
+  for (const l of live) {
+    if ((r -= l.weight) < 0) {
+      out.push({ material: l.material, qty: qty('loot-qty', l) });
+      break;
+    }
+  }
+  const yields = encounterId ? n.encounters.find((e) => e.id === encounterId)?.yields : undefined;
+  if (yields) out.push({ material: yields.material, qty: qty('yield-qty', yields) });
+  return out;
 }

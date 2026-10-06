@@ -15,7 +15,8 @@ import { PLANETARY_SEASONS, TIMES_OF_DAY, WEATHER } from './calendar';
 const id = (prefix: string) => z.string().regex(new RegExp(`^${prefix}_[a-z0-9_]{2,40}$`));
 
 export const NodeId = id('node');
-export const RelicId = id('relic');
+export const MaterialId = id('mat');
+export const RecipeId = id('rcp');
 
 /** When an entry applies. Omitted fields mean "any". */
 export const When = z
@@ -34,12 +35,15 @@ const Encounter = z
     severity: z.enum(SEVERITIES),
     weight: z.int().min(1),
     when: When,
+    /** Surviving this hazard yields its material (loot-and-crafting.md §3). */
+    yields: z.strictObject({ material: MaterialId, min: z.int().min(1), max: z.int().min(1) }).optional(),
   })
   .refine((e) => (HAZARD_CODES[e.intel_class] as readonly string[]).includes(e.hazard_code), {
     message: 'hazard_code must belong to its intel_class',
   });
 
-const Discovery = z.strictObject({ relic_id: RelicId, weight: z.int().min(1), when: When });
+/** One loot table entry: a material, how many, how likely, and when (loot-and-crafting.md §3). */
+const LootEntry = z.strictObject({ material: MaterialId, min: z.int().min(1), max: z.int().min(1), weight: z.int().min(1), when: When });
 
 export const LocationNode = z.strictObject({
   id: NodeId,
@@ -54,34 +58,32 @@ export const LocationNode = z.strictObject({
   /** Weight of "nothing happens" against the encounter entries. */
   quiet_weight: z.int().min(0),
   encounters: z.array(Encounter),
-  /** Rare finds: rolled against `discovery_odds_in` (1 in N visits). */
-  discoveries: z.array(Discovery).default([]),
-  discovery_odds_in: z.int().min(1).default(20),
+  /** Rolled on every arrival: one weighted pick, or nothing (`loot_nothing_weight`). */
+  loot: z.array(LootEntry).default([]),
+  loot_nothing_weight: z.int().min(0).default(0),
 });
 
 export const RouteEdge = z.strictObject({ from: NodeId, to: NodeId, travel_hours: z.number().positive().max(24) });
 
-export const RELIC_TIERS = ['common', 'uncommon', 'rare', 'unique', 'mythic'] as const;
-export const RELIC_ACTIONS = ['carry', 'expose', 'study'] as const;
+/** Regional, stackable, no rarity tier: rarity is weight, conditions and place (loot-and-crafting.md §2). */
+export const Material = z.strictObject({ id: MaterialId, name: z.string().min(1).max(80), region: z.string().min(1).max(80) });
 
-export const Relic = z.strictObject({
-  id: RelicId,
-  name: z.string().min(1).max(80),
-  /** Tier rules come from the NOR-543 study. */
-  tier: z.enum(RELIC_TIERS),
-  facets: z
-    .array(
-      z.strictObject({
-        id: id('facet'),
-        /** Typed property code, e.g. `reacts_to_void`, `active_at_night`. */
-        property: z.string().regex(/^[a-z_]{3,40}$/),
-        /** The test that reveals it: an action, at a node, under conditions. */
-        test: z.strictObject({ action: z.enum(RELIC_ACTIONS), node: NodeId, when: When }),
-      }),
-    )
-    .min(1)
-    .max(8),
-});
+export const COUNTER_KINDS = ['specific', 'broad'] as const;
+
+/** Crafting turns materials into a single-use counter (loot-and-crafting.md §5). */
+export const Recipe = z
+  .strictObject({
+    id: RecipeId,
+    name: z.string().min(1).max(80),
+    /** specific: matches one hazard code; broad: matches one intel class. */
+    kind: z.enum(COUNTER_KINDS),
+    matches: z.string(),
+    cost: z.record(MaterialId, z.int().min(1)),
+  })
+  .refine((r) => (r.kind === 'broad' ? (INTEL_CLASSES as readonly string[]).includes(r.matches) : Object.values(HAZARD_CODES).some((c) => (c as readonly string[]).includes(r.matches))), {
+    message: 'a specific counter matches a hazard code, a broad one an intel class',
+  })
+  .refine((r) => Object.keys(r.cost).length > 0, { message: 'a recipe costs something' });
 
 export const MissionDef = z.strictObject({
   id: id('mdef'),
@@ -96,13 +98,15 @@ export const World = z.strictObject({
   location: z.string().min(1),
   nodes: z.array(LocationNode).min(1),
   edges: z.array(RouteEdge),
-  relics: z.array(Relic),
+  materials: z.array(Material),
+  recipes: z.array(Recipe),
   missions: z.array(MissionDef).min(1),
 });
 
 export type WorldT = z.infer<typeof World>;
 export type LocationNodeT = z.infer<typeof LocationNode>;
 export type WhenT = z.infer<typeof When>;
+export type RecipeT = z.infer<typeof Recipe>;
 
 /**
  * Parses and cross-checks authored content. Returns every problem at once,
@@ -114,14 +118,27 @@ export function loadWorld(raw: unknown): { ok: true; world: WorldT } | { ok: fal
   const w = parsed.data;
   const errors: string[] = [];
   const nodes = new Set(w.nodes.map((n) => n.id));
-  const relics = new Set(w.relics.map((r) => r.id));
+  const materials = new Set(w.materials.map((m) => m.id));
   const dup = (ids: string[], what: string) => ids.filter((x, i) => ids.indexOf(x) !== i).forEach((x) => errors.push(`duplicate ${what} ${x}`));
   dup(w.nodes.map((n) => n.id), 'node');
-  dup(w.relics.map((r) => r.id), 'relic');
+  dup(w.materials.map((m) => m.id), 'material');
+  dup(w.recipes.map((r) => r.id), 'recipe');
+  const material = (where: string, m: string) => void (materials.has(m) || errors.push(`${where}: unknown material ${m}`));
+  const range = (where: string, x: { min: number; max: number }) => void (x.min <= x.max || errors.push(`${where}: min above max`));
 
   for (const e of w.edges) for (const end of [e.from, e.to]) if (!nodes.has(end)) errors.push(`edge ${e.from}->${e.to}: unknown node ${end}`);
-  for (const n of w.nodes) for (const d of n.discoveries) if (!relics.has(d.relic_id)) errors.push(`${n.id}: unknown relic ${d.relic_id}`);
-  for (const r of w.relics) for (const f of r.facets) if (!nodes.has(f.test.node)) errors.push(`${r.id}.${f.id}: unknown test node ${f.test.node}`);
+  for (const n of w.nodes) {
+    for (const l of n.loot) {
+      material(`${n.id} loot`, l.material);
+      range(`${n.id} loot ${l.material}`, l);
+    }
+    for (const e of n.encounters) {
+      if (!e.yields) continue;
+      material(`${e.id} yields`, e.yields.material);
+      range(`${e.id} yields`, e.yields);
+    }
+  }
+  for (const r of w.recipes) for (const m of Object.keys(r.cost)) material(r.id, m);
   for (const m of w.missions) {
     for (const n of m.route) if (!nodes.has(n)) errors.push(`${m.id}: unknown route node ${n}`);
     if (m.route.at(-1) !== m.objective) errors.push(`${m.id}: route must end at the objective`);

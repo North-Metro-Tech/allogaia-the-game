@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { PLANETARY_SEASONS, TIMES_OF_DAY, WEATHER } from '../../content/calendar';
-import { NodeId, RelicId } from '../../content/world';
+import { MaterialId, NodeId, RecipeId } from '../../content/world';
 import { Ids } from '../../protocol/agentTools';
 import { INTEL_CLASSES, LOADOUT_AXES, LOADOUT_AXIS_MAX, SEVERITIES } from '../../protocol/vocab';
 import { OUTCOME_TIERS } from '../events';
@@ -56,6 +56,16 @@ export const RouteAuthority = z.discriminatedUnion('kind', [
 ]);
 export type RouteAuthorityT = z.infer<typeof RouteAuthority>;
 
+/** Players are internal ids here (never agent-sent), so the pattern is looser than the protocol's. */
+export const PlayerId = z.string().regex(/^player_[a-z0-9_]{2,40}$/);
+
+/** Item counts: materials (`mat_*`) or counters, by recipe (`rcp_*`). */
+export const Items = z.record(z.union([MaterialId, RecipeId]), z.int().min(1));
+export type ItemsT = z.infer<typeof Items>;
+/** Counters packed for a run, by recipe. */
+export const Kit = z.record(RecipeId, z.int().min(1));
+export const Loot = z.record(MaterialId, z.int().min(1));
+
 export const Loadout = z.strictObject(
   Object.fromEntries(LOADOUT_AXES.map((a) => [a, z.int().min(0).max(LOADOUT_AXIS_MAX)])) as Record<(typeof LOADOUT_AXES)[number], z.ZodInt>,
 );
@@ -65,13 +75,16 @@ export const RouteEvent = z.discriminatedUnion('type', [
     ...base,
     type: z.literal('mission_commissioned'),
     season_id: Ids.season,
+    player_id: PlayerId,
     mission_def_id: z.string().regex(/^mdef_[a-z0-9_]{2,40}$/),
     stake: z.int().min(0),
     loadout: Loadout,
+    /** Counters packed from the player's stash; they share the pack with loot (loot-and-crafting.md §4). */
+    kit: Kit,
     seed_commit: hex64,
     /** Chosen by the player or agent, e.g. "the next night window". */
     depart_at: at,
-    /** Arriving after this fails the mission (discoveries are kept). */
+    /** Arriving after this fails the mission (loot is kept). */
     deadline: at,
     standing_orders: StandingOrders.nullable(),
   }),
@@ -83,11 +96,14 @@ export const RouteEvent = z.discriminatedUnion('type', [
     encounter: z
       .strictObject({ encounter_id: z.string(), intel_class: z.enum(INTEL_CLASSES), hazard_code: z.string(), severity: z.enum(SEVERITIES) })
       .nullable(),
+    /** The counter that fired on this encounter, if any (spent). */
+    counter_used: RecipeId.nullable(),
     strain: z.int().min(0),
-    discovery: RelicId.nullable(),
+    /** What went into the pack, and how many units did not fit. */
+    loot: Loot,
+    left_behind: z.int().min(0),
   }),
   z.strictObject({ ...base, type: z.literal('checkpoint_opened'), node: NodeId, branches: z.array(Branch).min(1), hold_until: at }),
-  z.strictObject({ ...base, type: z.literal('relic_tested'), relic_id: RelicId, action: z.string(), facets: z.array(z.string()) }),
   z.strictObject({ ...base, type: z.literal('branch_taken'), branch_id: BranchId, authority: RouteAuthority, arrive_at: at.nullable() }),
   z.strictObject({
     ...base,
@@ -95,8 +111,10 @@ export const RouteEvent = z.discriminatedUnion('type', [
     reason: z.enum(['objective_reached', 'withdrew', 'deadline', 'overwhelmed']),
     tier: z.enum(OUTCOME_TIERS),
     seed: hex64,
-    /** Kept whatever the outcome: failure still brings home what was found (spec §5.1). */
-    discoveries: z.array(RelicId),
+    /** Kept whatever the outcome: failure still brings home what was found (loot-and-crafting.md §7). */
+    loot: Loot,
+    /** Counters that never fired come home. */
+    kit_returned: Kit,
   }),
 ]);
 
