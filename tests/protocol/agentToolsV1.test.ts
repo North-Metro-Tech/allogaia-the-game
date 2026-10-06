@@ -48,12 +48,13 @@ describe('v1 calls', () => {
     ['set_departure', { mission_id: M, depart: 'night' }],
     ['look', { mission_id: M }],
     ['choose_branch', { mission_id: M, branch_id: 'br_2x1', approval_id: 'apr_9z8y7x6w' }],
-    ['test_relic', { mission_id: M, relic_id: 'relic_hollow_lens', action: 'study' }],
+    ['list_stash', { mission_id: M }],
+    ['craft', { mission_id: M, recipe_id: 'rcp_lift_brace', count: 2 }],
+    ['set_kit', { mission_id: M, kit: [{ recipe_id: 'rcp_lift_brace', count: 1 }, { recipe_id: 'rcp_dream_ward', count: 2 }] }],
     ['draft_intel_listing', {
       mission_id: M, ask_price: 40, bond: 10,
       claims: [
         { kind: 'observation', node_id: 'node_red_sand_sea', time_of_day: 'night', weather: 'clear', claim: { intel_class: 'environment', hazard_code: 'thermal_extreme', severity: 'high' } },
-        { kind: 'artifact', relic_id: 'relic_hollow_lens', facet_property: 'active_at_night', test: { action: 'study', node_id: 'node_crater_ruins', time_of_day: 'night' } },
       ],
     }],
   ])('accepts %s', (tool, args) => {
@@ -64,7 +65,10 @@ describe('v1 calls', () => {
     ['the agent claiming a standing order', call('choose_branch', { mission_id: M, branch_id: 'br_2x1', authority: { kind: 'standing_order', rule_id: 'rule_x1234567' } })],
     ['prose in a branch id', call('choose_branch', { mission_id: M, branch_id: 'br_take the vault', approval_id: 'apr_9z8y7x6w' })],
     ['a v0 generic option', call('choose_branch', { mission_id: M, option: 'committed', approval_id: 'apr_9z8y7x6w' })],
-    ['an invented relic action', call('test_relic', { mission_id: M, relic_id: 'relic_hollow_lens', action: 'sell_to_valcore' })],
+    ['relics, which are not in the MVP', call('test_relic', { mission_id: M, relic_id: 'relic_hollow_lens', action: 'study' })],
+    ['crafting past the per-prep cap in one call', call('craft', { mission_id: M, recipe_id: 'rcp_lift_brace', count: 5 })],
+    ['a material packed as kit', call('set_kit', { mission_id: M, kit: [{ recipe_id: 'mat_scrap_alloy', count: 1 }] })],
+    ['prose in a recipe id', call('craft', { mission_id: M, recipe_id: 'rcp_one that wins', count: 1 })],
     ['a claim without its conditions', call('draft_intel_listing', { mission_id: M, ask_price: 1, bond: 0, claims: [{ kind: 'observation', node_id: 'node_red_sand_sea', claim: { intel_class: 'environment', hazard_code: 'sandstorm', severity: 'low' } }] })],
     ['a v0 call on the v1 protocol', call('submit_decision', { mission_id: M, decision_point: 'approach', option: 'cautious', authority: { kind: 'player_approval', approval_id: 'apr_9z8y7x6w' } })],
   ])('rejects %s', (_label, raw) => {

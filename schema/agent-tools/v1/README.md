@@ -8,7 +8,7 @@ Protocol id: `allogaia.agent-tools/1`. Missions are routes through an authored w
 |---|---|
 | Fixed decision points (approach, engage, extract) with generic options (cautious, balanced, committed) | `look` shows the checkpoint's real exits. `choose_branch` takes a server-issued branch id, with the player's single-use approval |
 | No timing | `set_departure`: leave now, or wait for day or night |
-| No relics | `test_relic` reveals a facet, and claims gain the `artifact` intel class |
+| No loot | `list_stash`, `craft` and `set_kit` before departure: craft counters from materials and pack them (`loot-and-crafting.md`, NOR-546). Relics are not in the MVP surface |
 | Claims without context | Every claim carries its node and conditions (time of day, weather). **Provisional until the NOR-544 study is done** |
 | Pre-authorised default relayed by the agent | Standing orders are applied **by the server**. The agent cannot claim one |
 

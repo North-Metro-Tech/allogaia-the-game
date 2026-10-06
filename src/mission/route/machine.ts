@@ -1,15 +1,16 @@
 import { conditionsAt, HELIOS_DAY_MS, type Season } from '../../content/calendar';
-import { discover, encounter, matches, testRelic } from '../../content/dm';
+import { encounter, loot, matches } from '../../content/dm';
 import { edgeBetween, neighbours, type WorldT } from '../../content/world';
 import type { OutcomeTier } from '../events';
 import { MissionError } from '../machine';
-import type { BranchT, NewRouteEvent, RouteAuthorityT, RouteEventT, StandingOrdersT } from './events';
+import type { BranchT, ItemsT, NewRouteEvent, RouteAuthorityT, RouteEventT, StandingOrdersT } from './events';
 
 /**
  * Route mission state machine (NOR-542; seasonal spec §5).
  *
  *   scheduled -> [depart_at] arrive at the route's first node
- *   arrive    -> roll the node's encounter and discovery under the conditions then
+ *   arrive    -> roll the node's encounter under the conditions then, fire a
+ *                matching counter, and pick up loot that fits the pack
  *             -> objective? resolve | overwhelmed? resolve | past deadline? resolve
  *             -> otherwise open a checkpoint with the real exits
  *   checkpoint -> player approval, standing order, or hold expiry (withdraw)
@@ -33,9 +34,18 @@ const MITIGATED_BY = {
   route_access: 'utility',
 } as const;
 const RISK_RANK = { low: 0, medium: 1, high: 2 } as const;
+/** Pack capacity is PACK_BASE + PACK_PER_UTILITY x utility; kit and loot share it. PLACEHOLDER (loot-and-crafting.md §9). */
+export const PACK_BASE = 8;
+export const PACK_PER_UTILITY = 2;
+/** Strain a counter cancels when it fires. PLACEHOLDER (loot-and-crafting.md §9). */
+export const COUNTER_CANCELS = { specific: 2, broad: 1 } as const;
+
+export const packCapacity = (loadout: Record<string, number>) => PACK_BASE + PACK_PER_UTILITY * (loadout.utility ?? 0);
+export const units = (items: ItemsT) => Object.values(items).reduce((a, n) => a + n, 0);
 
 export interface RouteState {
   mission_id: string;
+  player_id: string;
   seq: number;
   status: 'scheduled' | 'arrived' | 'at_checkpoint' | 'travelling' | 'withdrawing' | 'resolved';
   route: string[];
@@ -53,8 +63,9 @@ export interface RouteState {
   checkpoint: { node: string; branches: BranchT[]; hold_until: number } | null;
   travelling_to: string | null;
   arrive_at: number | null;
-  discoveries: string[];
-  facets: string[];
+  /** Counters still in the pack, by recipe. */
+  kit: Record<string, number>;
+  loot: Record<string, number>;
   outcome: { reason: string; tier: OutcomeTier; seed: string } | null;
 }
 
@@ -73,6 +84,7 @@ export function fold(events: readonly RouteEventT[], world: WorldT): RouteState 
   if (!def) throw new MissionError('log_corrupt', `unknown mission definition ${first.mission_def_id}`);
   let s: RouteState = {
     mission_id: first.mission_id,
+    player_id: first.player_id,
     seq: first.seq,
     status: 'scheduled',
     route: def.route,
@@ -90,8 +102,8 @@ export function fold(events: readonly RouteEventT[], world: WorldT): RouteState 
     checkpoint: null,
     travelling_to: null,
     arrive_at: null,
-    discoveries: [],
-    facets: [],
+    kit: first.kit,
+    loot: {},
     outcome: null,
   };
   for (const e of rest) s = apply(s, e);
@@ -116,14 +128,12 @@ export function apply(s: RouteState, e: RouteEventT): RouteState {
         strain: e.strain,
         travelling_to: null,
         arrive_at: null,
-        discoveries: e.discovery && !s.discoveries.includes(e.discovery) ? [...s.discoveries, e.discovery] : s.discoveries,
+        kit: e.counter_used ? add(s.kit, { [e.counter_used]: -1 }) : s.kit,
+        loot: add(s.loot, e.loot),
       };
     case 'checkpoint_opened':
       if (s.status !== 'arrived' || e.node !== s.node) throw illegal();
       return { ...next, status: 'at_checkpoint', checkpoints: s.checkpoints + 1, checkpoint: { node: e.node, branches: e.branches, hold_until: e.hold_until } };
-    case 'relic_tested':
-      if (s.status !== 'at_checkpoint' || !s.discoveries.includes(e.relic_id)) throw illegal();
-      return { ...next, facets: [...new Set([...s.facets, ...e.facets])] };
     case 'branch_taken': {
       if (s.status !== 'at_checkpoint') throw illegal();
       const b = s.checkpoint!.branches.find((x) => x.branch_id === e.branch_id);
@@ -188,14 +198,6 @@ export function decide(s: RouteState, branchId: string, authority: RouteAuthorit
   return take(s, b, authority, now);
 }
 
-/** Test a relic this run found, at the current node, under the conditions now. */
-export function relicTest(s: RouteState, relicId: string, action: string, now: number, ctx: RouteContext): NewRouteEvent {
-  if (s.status !== 'at_checkpoint') throw new MissionError('wrong_phase', 'tests happen at a checkpoint');
-  if (!s.discoveries.includes(relicId)) throw new MissionError('wrong_phase', 'this run does not hold that relic');
-  const facets = testRelic(ctx.world, relicId, s.node!, action, conditionsAt(ctx.season, now)).map((f) => f.facet_id);
-  return { type: 'relic_tested', mission_id: s.mission_id, at: now, relic_id: relicId, action, facets };
-}
-
 function take(s: RouteState, b: BranchT, authority: RouteAuthorityT, t: number): NewRouteEvent {
   return {
     type: 'branch_taken',
@@ -212,17 +214,41 @@ function arrival(s: RouteState, node: string, t: number, ctx: RouteContext): New
   const visit = `${s.mission_id}:${s.visits + 1}`;
   const enc = encounter(ctx.world, node, c, ctx.seed, visit);
   const axis = enc ? MITIGATED_BY[enc.intel_class] : null;
-  const points = enc ? Math.max(0, SEVERITY_POINTS[enc.severity] - Math.floor((s.loadout[axis!] ?? 0) / 2)) : 0;
-  return {
-    type: 'arrived',
-    mission_id: s.mission_id,
-    at: t,
-    node,
-    conditions: c,
-    encounter: enc,
-    strain: s.strain + points,
-    discovery: discover(ctx.world, node, c, ctx.seed, visit),
-  };
+  let points = enc ? Math.max(0, SEVERITY_POINTS[enc.severity] - Math.floor((s.loadout[axis!] ?? 0) / 2)) : 0;
+
+  // Counters reduce strain after the roll; they never change the odds (loot-and-crafting.md §5).
+  let counter_used: string | null = null;
+  if (enc && points > 0) {
+    const packed = ctx.world.recipes.filter((r) => (s.kit[r.id] ?? 0) > 0);
+    const hit = packed.find((r) => r.kind === 'specific' && r.matches === enc.hazard_code) ?? packed.find((r) => r.kind === 'broad' && r.matches === enc.intel_class);
+    if (hit) {
+      counter_used = hit.id;
+      points = Math.max(0, points - COUNTER_CANCELS[hit.kind]);
+    }
+  }
+
+  // Loot fills what room is left in the pack; the rest stays where it was found.
+  let free = packCapacity(s.loadout) - units(s.kit) + (counter_used ? 1 : 0) - units(s.loot);
+  const taken: Record<string, number> = {};
+  let left_behind = 0;
+  for (const d of loot(ctx.world, node, c, ctx.seed, visit, enc?.encounter_id ?? null)) {
+    const n = Math.min(d.qty, Math.max(0, free));
+    if (n > 0) taken[d.material] = (taken[d.material] ?? 0) + n;
+    free -= n;
+    left_behind += d.qty - n;
+  }
+  return { type: 'arrived', mission_id: s.mission_id, at: t, node, conditions: c, encounter: enc, counter_used, strain: s.strain + points, loot: taken, left_behind };
+}
+
+/** Adds counts, dropping any that reach zero. */
+export function add(a: Record<string, number>, b: Record<string, number>): Record<string, number> {
+  const out = { ...a };
+  for (const [k, n] of Object.entries(b)) {
+    const v = (out[k] ?? 0) + n;
+    if (v > 0) out[k] = v;
+    else delete out[k];
+  }
+  return out;
 }
 
 /** The real exits from a node, each with a risk band read from the destination's live encounters. */
@@ -273,5 +299,5 @@ function tierFor(reason: string, strain: number): OutcomeTier {
 }
 
 function resolution(s: RouteState, reason: 'objective_reached' | 'withdrew' | 'deadline' | 'overwhelmed', t: number, ctx: RouteContext): NewRouteEvent {
-  return { type: 'mission_resolved', mission_id: s.mission_id, at: t, reason, tier: tierFor(reason, s.strain), seed: ctx.seed, discoveries: s.discoveries };
+  return { type: 'mission_resolved', mission_id: s.mission_id, at: t, reason, tier: tierFor(reason, s.strain), seed: ctx.seed, loot: s.loot, kit_returned: s.kit };
 }

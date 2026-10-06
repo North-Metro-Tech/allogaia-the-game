@@ -2,13 +2,36 @@
   "location": "The Hollow (Helios IV) — SAMPLE. Placeholder content drawn from the Locations Bible to exercise the engine. Aaron replaces this via NOR-512.",
   "nodes": [
     {
-      "id": "node_drift_market", "name": "The Mystic Bazaar", "region": "Hollow Drift Market",
-      "description": { "base": "A converted mining complex under sandstorm-reinforced Lucky 24/7 signage. Artifact authentication stations hum in the back aisles." },
+      "id": "node_drift_market",
+      "name": "The Mystic Bazaar",
+      "region": "Hollow Drift Market",
+      "description": {
+        "base": "A converted mining complex under sandstorm-reinforced Lucky 24/7 signage. Artifact authentication stations hum in the back aisles."
+      },
       "quiet_weight": 10,
-      "encounters": [ { "id": "enc_market_traders", "intel_class": "locals", "hazard_code": "wary_miners", "severity": "low", "weight": 3 } ]
+      "encounters": [
+        {
+          "id": "enc_market_traders",
+          "intel_class": "locals",
+          "hazard_code": "wary_miners",
+          "severity": "low",
+          "weight": 3
+        }
+      ],
+      "loot": [
+        {
+          "material": "mat_scrap_alloy",
+          "min": 1,
+          "max": 3,
+          "weight": 7
+        }
+      ],
+      "loot_nothing_weight": 3
     },
     {
-      "id": "node_red_sand_sea", "name": "The Red Sand Sea", "region": "Hollow surface",
+      "id": "node_red_sand_sea",
+      "name": "The Red Sand Sea",
+      "region": "Hollow surface",
       "description": {
         "base": "Iron-red dunes run to the horizon, shaped by storms that strip paint from vehicles.",
         "night": "The dunes lose their heat fast. Frost forms in the troughs within the hour.",
@@ -16,75 +39,387 @@
       },
       "quiet_weight": 4,
       "encounters": [
-        { "id": "enc_sand_storm", "intel_class": "environment", "hazard_code": "sandstorm", "severity": "moderate", "weight": 4, "when": { "time_of_day": ["day"] } },
-        { "id": "enc_sand_cold", "intel_class": "environment", "hazard_code": "thermal_extreme", "severity": "high", "weight": 5, "when": { "time_of_day": ["night"] } },
-        { "id": "enc_sand_radiation", "intel_class": "environment", "hazard_code": "thermal_extreme", "severity": "lethal", "weight": 6, "when": { "weather": ["solar_storm"] } }
-      ]
+        {
+          "id": "enc_sand_storm",
+          "intel_class": "environment",
+          "hazard_code": "sandstorm",
+          "severity": "moderate",
+          "weight": 4,
+          "when": {
+            "time_of_day": [
+              "day"
+            ]
+          }
+        },
+        {
+          "id": "enc_sand_cold",
+          "intel_class": "environment",
+          "hazard_code": "thermal_extreme",
+          "severity": "high",
+          "weight": 5,
+          "when": {
+            "time_of_day": [
+              "night"
+            ]
+          }
+        },
+        {
+          "id": "enc_sand_radiation",
+          "intel_class": "environment",
+          "hazard_code": "thermal_extreme",
+          "severity": "lethal",
+          "weight": 6,
+          "when": {
+            "weather": [
+              "solar_storm"
+            ]
+          }
+        }
+      ],
+      "loot": [
+        {
+          "material": "mat_sand_glass",
+          "min": 1,
+          "max": 3,
+          "weight": 7
+        },
+        {
+          "material": "mat_sand_glass",
+          "min": 3,
+          "max": 5,
+          "weight": 14,
+          "when": {
+            "weather": [
+              "solar_storm"
+            ]
+          }
+        }
+      ],
+      "loot_nothing_weight": 3
     },
     {
-      "id": "node_deepcore_claim", "name": "DeepCore Claim 7", "region": "Impact crater mining zone",
-      "description": { "base": "DeepCore Mining Solutions security watches the crater rim. The lift heads drop into the dark." },
+      "id": "node_deepcore_claim",
+      "name": "DeepCore Claim 7",
+      "region": "Impact crater mining zone",
+      "description": {
+        "base": "DeepCore Mining Solutions security watches the crater rim. The lift heads drop into the dark."
+      },
       "quiet_weight": 3,
       "encounters": [
-        { "id": "enc_claim_security", "intel_class": "locals", "hazard_code": "corporate_security", "severity": "moderate", "weight": 5, "when": { "time_of_day": ["day"] } },
-        { "id": "enc_claim_checkpoint", "intel_class": "route_access", "hazard_code": "corporate_checkpoint", "severity": "low", "weight": 2 }
-      ]
+        {
+          "id": "enc_claim_security",
+          "intel_class": "locals",
+          "hazard_code": "corporate_security",
+          "severity": "moderate",
+          "weight": 5,
+          "when": {
+            "time_of_day": [
+              "day"
+            ]
+          }
+        },
+        {
+          "id": "enc_claim_checkpoint",
+          "intel_class": "route_access",
+          "hazard_code": "corporate_checkpoint",
+          "severity": "low",
+          "weight": 2
+        }
+      ],
+      "loot": [
+        {
+          "material": "mat_scrap_alloy",
+          "min": 1,
+          "max": 3,
+          "weight": 4
+        },
+        {
+          "material": "mat_deepcore_ore",
+          "min": 1,
+          "max": 2,
+          "weight": 3
+        }
+      ],
+      "loot_nothing_weight": 3
     },
     {
-      "id": "node_shaft_seven", "name": "Shaft Seven", "region": "Deep mines",
-      "description": { "base": "The old lift groans. Below the third level the walls are smoother than any drill could leave them." },
+      "id": "node_shaft_seven",
+      "name": "Shaft Seven",
+      "region": "Deep mines",
+      "description": {
+        "base": "The old lift groans. Below the third level the walls are smoother than any drill could leave them."
+      },
       "quiet_weight": 2,
       "encounters": [
-        { "id": "enc_shaft_lift", "intel_class": "route_access", "hazard_code": "unstable_lift", "severity": "high", "weight": 4 },
-        { "id": "enc_shaft_tremor", "intel_class": "environment", "hazard_code": "seismic_tremor", "severity": "moderate", "weight": 3 }
-      ]
+        {
+          "id": "enc_shaft_lift",
+          "intel_class": "route_access",
+          "hazard_code": "unstable_lift",
+          "severity": "high",
+          "weight": 4
+        },
+        {
+          "id": "enc_shaft_tremor",
+          "intel_class": "environment",
+          "hazard_code": "seismic_tremor",
+          "severity": "moderate",
+          "weight": 3,
+          "yields": {
+            "material": "mat_deepcore_ore",
+            "min": 1,
+            "max": 1
+          }
+        }
+      ],
+      "loot": [
+        {
+          "material": "mat_deepcore_ore",
+          "min": 1,
+          "max": 3,
+          "weight": 4
+        },
+        {
+          "material": "mat_scrap_alloy",
+          "min": 1,
+          "max": 2,
+          "weight": 3
+        }
+      ],
+      "loot_nothing_weight": 3
     },
     {
-      "id": "node_ancient_chamber", "name": "The Ancient Chamber", "region": "Deep mines",
-      "description": { "base": "Impossible geometry. Workers who come down here talk about the dreams for weeks." },
+      "id": "node_ancient_chamber",
+      "name": "The Ancient Chamber",
+      "region": "Deep mines",
+      "description": {
+        "base": "Impossible geometry. Workers who come down here talk about the dreams for weeks."
+      },
       "quiet_weight": 1,
       "encounters": [
-        { "id": "enc_chamber_dreams", "intel_class": "psychic_void", "hazard_code": "dream_intrusion", "severity": "high", "weight": 5, "when": { "time_of_day": ["night"] } },
-        { "id": "enc_chamber_geometry", "intel_class": "psychic_void", "hazard_code": "impossible_geometry", "severity": "moderate", "weight": 4 }
-      ]
+        {
+          "id": "enc_chamber_dreams",
+          "intel_class": "psychic_void",
+          "hazard_code": "dream_intrusion",
+          "severity": "high",
+          "weight": 5,
+          "when": {
+            "time_of_day": [
+              "night"
+            ]
+          }
+        },
+        {
+          "id": "enc_chamber_geometry",
+          "intel_class": "psychic_void",
+          "hazard_code": "impossible_geometry",
+          "severity": "moderate",
+          "weight": 4
+        }
+      ],
+      "loot": [
+        {
+          "material": "mat_void_shard",
+          "min": 1,
+          "max": 2,
+          "weight": 7,
+          "when": {
+            "time_of_day": [
+              "night"
+            ]
+          }
+        }
+      ],
+      "loot_nothing_weight": 3
     },
     {
-      "id": "node_magnificent_court", "name": "The Magnificent Court", "region": "Valcore's mesa",
-      "description": { "base": "Gold-trimmed spires and purple banners on a rust-coloured mesa. A herald is announcing Lord Valcore's mastery of the cosmos, again." },
+      "id": "node_magnificent_court",
+      "name": "The Magnificent Court",
+      "region": "Valcore's mesa",
+      "description": {
+        "base": "Gold-trimmed spires and purple banners on a rust-coloured mesa. A herald is announcing Lord Valcore's mastery of the cosmos, again."
+      },
       "quiet_weight": 3,
-      "encounters": [ { "id": "enc_court_retainers", "intel_class": "locals", "hazard_code": "valcore_retainers", "severity": "moderate", "weight": 4 } ]
+      "encounters": [
+        {
+          "id": "enc_court_retainers",
+          "intel_class": "locals",
+          "hazard_code": "valcore_retainers",
+          "severity": "moderate",
+          "weight": 4
+        }
+      ],
+      "loot": [
+        {
+          "material": "mat_court_token",
+          "min": 2,
+          "max": 5,
+          "weight": 9,
+          "when": {
+            "time_of_day": [
+              "day"
+            ]
+          }
+        }
+      ],
+      "loot_nothing_weight": 1
     },
     {
-      "id": "node_crater_ruins", "name": "The Crater Ruins", "region": "Outer impact field",
-      "description": { "base": "Half-buried stonework at the crater's edge, older than any colony record.", "night": "Something in the ruins catches starlight that is not there." },
+      "id": "node_crater_ruins",
+      "name": "The Crater Ruins",
+      "region": "Outer impact field",
+      "description": {
+        "base": "Half-buried stonework at the crater's edge, older than any colony record.",
+        "night": "Something in the ruins catches starlight that is not there."
+      },
       "quiet_weight": 4,
-      "encounters": [ { "id": "enc_ruins_resonance", "intel_class": "psychic_void", "hazard_code": "artifact_resonance", "severity": "moderate", "weight": 3 } ],
-      "discoveries": [ { "relic_id": "relic_hollow_lens", "weight": 1, "when": { "time_of_day": ["night"] } } ],
-      "discovery_odds_in": 4
+      "encounters": [
+        {
+          "id": "enc_ruins_resonance",
+          "intel_class": "psychic_void",
+          "hazard_code": "artifact_resonance",
+          "severity": "moderate",
+          "weight": 3
+        }
+      ],
+      "loot": [
+        {
+          "material": "mat_void_shard",
+          "min": 2,
+          "max": 4,
+          "weight": 9,
+          "when": {
+            "time_of_day": [
+              "night"
+            ]
+          }
+        },
+        {
+          "material": "mat_scrap_alloy",
+          "min": 2,
+          "max": 4,
+          "weight": 9,
+          "when": {
+            "time_of_day": [
+              "day"
+            ]
+          }
+        }
+      ],
+      "loot_nothing_weight": 1
     }
   ],
   "edges": [
-    { "from": "node_drift_market", "to": "node_red_sand_sea", "travel_hours": 1 },
-    { "from": "node_red_sand_sea", "to": "node_deepcore_claim", "travel_hours": 2 },
-    { "from": "node_deepcore_claim", "to": "node_shaft_seven", "travel_hours": 1 },
-    { "from": "node_shaft_seven", "to": "node_ancient_chamber", "travel_hours": 1.5 },
-    { "from": "node_red_sand_sea", "to": "node_magnificent_court", "travel_hours": 2 },
-    { "from": "node_deepcore_claim", "to": "node_crater_ruins", "travel_hours": 2.5 }
-  ],
-  "relics": [
     {
-      "id": "relic_hollow_lens", "name": "The Hollow Lens", "tier": "rare",
-      "facets": [
-        { "id": "facet_lens_night", "property": "active_at_night", "test": { "action": "study", "node": "node_crater_ruins", "when": { "time_of_day": ["night"] } } },
-        { "id": "facet_lens_storm", "property": "absorbs_solar_radiation", "test": { "action": "expose", "node": "node_red_sand_sea", "when": { "weather": ["solar_storm"] } } },
-        { "id": "facet_lens_chamber", "property": "resonates_with_chamber", "test": { "action": "carry", "node": "node_ancient_chamber" } }
-      ]
+      "from": "node_drift_market",
+      "to": "node_red_sand_sea",
+      "travel_hours": 1
+    },
+    {
+      "from": "node_red_sand_sea",
+      "to": "node_deepcore_claim",
+      "travel_hours": 2
+    },
+    {
+      "from": "node_deepcore_claim",
+      "to": "node_shaft_seven",
+      "travel_hours": 1
+    },
+    {
+      "from": "node_shaft_seven",
+      "to": "node_ancient_chamber",
+      "travel_hours": 1.5
+    },
+    {
+      "from": "node_red_sand_sea",
+      "to": "node_magnificent_court",
+      "travel_hours": 2
+    },
+    {
+      "from": "node_deepcore_claim",
+      "to": "node_crater_ruins",
+      "travel_hours": 2.5
+    }
+  ],
+  "materials": [
+    {
+      "id": "mat_scrap_alloy",
+      "name": "Scrap alloy",
+      "region": "The Hollow"
+    },
+    {
+      "id": "mat_sand_glass",
+      "name": "Sand glass",
+      "region": "The Hollow"
+    },
+    {
+      "id": "mat_deepcore_ore",
+      "name": "DeepCore ore",
+      "region": "The Hollow"
+    },
+    {
+      "id": "mat_court_token",
+      "name": "Court token",
+      "region": "The Hollow"
+    },
+    {
+      "id": "mat_void_shard",
+      "name": "Void shard",
+      "region": "The Hollow"
+    }
+  ],
+  "recipes": [
+    {
+      "id": "rcp_thermal_liner",
+      "name": "Thermal liner",
+      "kind": "specific",
+      "matches": "thermal_extreme",
+      "cost": {
+        "mat_sand_glass": 2,
+        "mat_scrap_alloy": 1
+      }
+    },
+    {
+      "id": "rcp_lift_brace",
+      "name": "Lift brace",
+      "kind": "specific",
+      "matches": "unstable_lift",
+      "cost": {
+        "mat_scrap_alloy": 3,
+        "mat_deepcore_ore": 1
+      }
+    },
+    {
+      "id": "rcp_dream_ward",
+      "name": "Dream ward",
+      "kind": "specific",
+      "matches": "dream_intrusion",
+      "cost": {
+        "mat_void_shard": 1,
+        "mat_sand_glass": 2
+      }
+    },
+    {
+      "id": "rcp_valcores_favour",
+      "name": "Valcore's favour",
+      "kind": "broad",
+      "matches": "locals",
+      "cost": {
+        "mat_court_token": 2
+      }
     }
   ],
   "missions": [
     {
-      "id": "mdef_explore_shaft_seven", "name": "What Lies Under Shaft Seven", "type": "explore",
-      "route": ["node_drift_market", "node_red_sand_sea", "node_deepcore_claim", "node_shaft_seven", "node_ancient_chamber"],
+      "id": "mdef_explore_shaft_seven",
+      "name": "What Lies Under Shaft Seven",
+      "type": "explore",
+      "route": [
+        "node_drift_market",
+        "node_red_sand_sea",
+        "node_deepcore_claim",
+        "node_shaft_seven",
+        "node_ancient_chamber"
+      ],
       "objective": "node_ancient_chamber"
     }
   ]

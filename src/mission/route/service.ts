@@ -6,8 +6,9 @@ import { Ids } from '../../protocol/agentTools';
 import { MissionError } from '../machine';
 import { commit, seedFor } from '../resolver';
 import type { EventStore } from '../store';
-import { Loadout, StandingOrders, type NewRouteEvent, type RouteAuthorityT, type RouteEventT, type StandingOrdersT } from './events';
-import { advance, decide, fold, relicTest, type RouteContext, type RouteState } from './machine';
+import type { StashService } from '../../stash/stash';
+import { Kit, Loadout, PlayerId, StandingOrders, type NewRouteEvent, type RouteAuthorityT, type RouteEventT, type StandingOrdersT } from './events';
+import { add, advance, decide, fold, packCapacity, units, type RouteContext, type RouteState } from './machine';
 
 export interface RouteConfig {
   holdMs: number;
@@ -23,13 +24,16 @@ export const MissionRequest = z.strictObject({
   mission_id: Ids.mission,
   mission_def_id: z.string().regex(/^mdef_[a-z0-9_]{2,40}$/),
   season_id: Ids.season,
+  player_id: PlayerId,
   stake: z.int().min(0),
   loadout: Loadout,
+  /** Counters to pack from the stash. If the stash is short, the run takes what there is. */
+  kit: Kit.default({}),
   /** "now", or wait for the next window, e.g. night (seasonal spec §4). */
   depart: Departure,
   standing_orders: StandingOrders.nullable(),
 });
-export type MissionRequestT = z.infer<typeof MissionRequest>;
+export type MissionRequestT = z.input<typeof MissionRequest>;
 
 export interface RouteDeps {
   store: EventStore<RouteEventT, NewRouteEvent>;
@@ -38,6 +42,8 @@ export interface RouteDeps {
   now: () => number;
   secret: string;
   config?: Partial<RouteConfig>;
+  /** Where kit comes from and loot goes. Without it, runs carry no kit (tests, simulation). */
+  stash?: StashService;
   onEvent?: (e: RouteEventT) => void;
 }
 
@@ -65,15 +71,21 @@ export class RouteMissionService {
     if (this.deps.store.read(req.mission_id).length > 0) throw new MissionError('conflict', 'mission exists');
     const now = this.deps.now();
     const depart_at = req.depart === 'now' ? now : nextTimeOfDay(this.deps.season, now, req.depart.time_of_day);
+    if (units(req.kit) > packCapacity(req.loadout)) throw new MissionError('over_capacity', `kit of ${units(req.kit)} exceeds pack capacity ${packCapacity(req.loadout)}`);
+    if (units(req.kit) > 0 && !this.deps.stash) throw new MissionError('invalid_event', 'no stash to pack kit from');
+    // Packing is once per mission, so a retry after a crash here gets the same kit back.
+    const kit = this.deps.stash ? this.deps.stash.pack(req.player_id, req.mission_id, req.kit) : {};
     this.write(req.mission_id, 0, [
       {
         type: 'mission_commissioned',
         mission_id: req.mission_id,
         at: now,
         season_id: req.season_id,
+        player_id: req.player_id,
         mission_def_id: req.mission_def_id,
         stake: req.stake,
         loadout: req.loadout,
+        kit,
         seed_commit: commit(seedFor(this.deps.secret, req.mission_id)),
         depart_at,
         deadline: depart_at + this.cfg.objectiveWindowMs,
@@ -89,25 +101,26 @@ export class RouteMissionService {
     return this.step(missionId);
   }
 
-  testRelic(missionId: string, relicId: string, action: string): RouteState {
-    const s = this.step(missionId);
-    this.write(missionId, s.seq, [relicTest(s, relicId, action, this.deps.now(), this.ctx(missionId))]);
-    return this.get(missionId);
-  }
-
+  /** Advances every live mission, and settles any resolved run whose payout has not landed (crash recovery). */
   tick(): RouteState[] {
-    return this.deps.store
-      .missionIds()
-      .map((id) => this.get(id))
-      .filter((s) => s.status !== 'resolved')
-      .map((s) => this.step(s.mission_id));
+    const all = this.deps.store.missionIds().map((id) => this.get(id));
+    for (const s of all) if (s.status === 'resolved') this.settle(s);
+    return all.filter((s) => s.status !== 'resolved').map((s) => this.step(s.mission_id));
   }
 
   private step(missionId: string): RouteState {
     const s = this.get(missionId);
     const due = advance(s, this.deps.now(), this.ctx(missionId));
-    if (due.length) this.write(missionId, s.seq, due);
-    return due.length ? this.get(missionId) : s;
+    if (!due.length) return s;
+    this.write(missionId, s.seq, due);
+    const next = this.get(missionId);
+    if (next.status === 'resolved') this.settle(next);
+    return next;
+  }
+
+  /** Loot and unused counters go home whatever the outcome (loot-and-crafting.md §7). Idempotent. */
+  private settle(s: RouteState): void {
+    this.deps.stash?.settle(s.player_id, s.mission_id, add(s.loot, s.kit));
   }
 
   private write(missionId: string, expectedSeq: number, events: NewRouteEvent[]): void {

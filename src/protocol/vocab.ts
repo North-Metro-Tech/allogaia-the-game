@@ -22,6 +22,10 @@ export const LOADOUT_AXES = ['survivability', 'firepower', 'charisma', 'resistan
 /** Per-axis ceiling. The mission's total budget is checked by the authorisation layer, not the schema. */
 export const LOADOUT_AXIS_MAX = 5;
 
+/** Stash and crafting limits. PLACEHOLDER (loot-and-crafting.md §9). */
+export const STASH_CAP = 100;
+export const CRAFTS_PER_PREP = 4;
+
 /** Routine field actions under delegated authority (ADR-CG-008). */
 export const FIELD_ACTIONS = ['navigate', 'scan', 'investigate', 'analyze'] as const;
 

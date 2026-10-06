@@ -30,8 +30,7 @@
                 "fauna_flora",
                 "locals",
                 "psychic_void",
-                "route_access",
-                "artifact"
+                "route_access"
               ]
             }
           },
@@ -161,6 +160,152 @@
           "required": [
             "mission_id",
             "allocation"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocol",
+        "call_id",
+        "tool",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "allogaia.agent-tools/1"
+        },
+        "call_id": {
+          "type": "string",
+          "pattern": "^call_[a-z0-9]{8,26}$"
+        },
+        "tool": {
+          "type": "string",
+          "const": "list_stash"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "mission_id": {
+              "type": "string",
+              "pattern": "^msn_[a-z0-9]{8,26}$"
+            }
+          },
+          "required": [
+            "mission_id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocol",
+        "call_id",
+        "tool",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "allogaia.agent-tools/1"
+        },
+        "call_id": {
+          "type": "string",
+          "pattern": "^call_[a-z0-9]{8,26}$"
+        },
+        "tool": {
+          "type": "string",
+          "const": "craft"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "mission_id": {
+              "type": "string",
+              "pattern": "^msn_[a-z0-9]{8,26}$"
+            },
+            "recipe_id": {
+              "type": "string",
+              "pattern": "^rcp_[a-z0-9_]{2,40}$"
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4
+            }
+          },
+          "required": [
+            "mission_id",
+            "recipe_id",
+            "count"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocol",
+        "call_id",
+        "tool",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "allogaia.agent-tools/1"
+        },
+        "call_id": {
+          "type": "string",
+          "pattern": "^call_[a-z0-9]{8,26}$"
+        },
+        "tool": {
+          "type": "string",
+          "const": "set_kit"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "mission_id": {
+              "type": "string",
+              "pattern": "^msn_[a-z0-9]{8,26}$"
+            },
+            "kit": {
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "recipe_id": {
+                    "type": "string",
+                    "pattern": "^rcp_[a-z0-9_]{2,40}$"
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 18
+                  }
+                },
+                "required": [
+                  "recipe_id",
+                  "count"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "mission_id",
+            "kit"
           ],
           "additionalProperties": false
         }
@@ -412,57 +557,6 @@
             "mission_id",
             "branch_id",
             "approval_id"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "protocol",
-        "call_id",
-        "tool",
-        "args"
-      ],
-      "additionalProperties": false
-    },
-    {
-      "type": "object",
-      "properties": {
-        "protocol": {
-          "type": "string",
-          "const": "allogaia.agent-tools/1"
-        },
-        "call_id": {
-          "type": "string",
-          "pattern": "^call_[a-z0-9]{8,26}$"
-        },
-        "tool": {
-          "type": "string",
-          "const": "test_relic"
-        },
-        "args": {
-          "type": "object",
-          "properties": {
-            "mission_id": {
-              "type": "string",
-              "pattern": "^msn_[a-z0-9]{8,26}$"
-            },
-            "relic_id": {
-              "type": "string",
-              "pattern": "^relic_[a-z0-9_]{2,40}$"
-            },
-            "action": {
-              "type": "string",
-              "enum": [
-                "carry",
-                "expose",
-                "study"
-              ]
-            }
-          },
-          "required": [
-            "mission_id",
-            "relic_id",
-            "action"
           ],
           "additionalProperties": false
         }
@@ -792,66 +886,6 @@
                       "time_of_day",
                       "weather",
                       "claim"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "kind": {
-                        "type": "string",
-                        "const": "artifact"
-                      },
-                      "relic_id": {
-                        "type": "string",
-                        "pattern": "^relic_[a-z0-9_]{2,40}$"
-                      },
-                      "facet_property": {
-                        "type": "string",
-                        "pattern": "^[a-z_]{3,40}$"
-                      },
-                      "test": {
-                        "type": "object",
-                        "properties": {
-                          "action": {
-                            "type": "string",
-                            "enum": [
-                              "carry",
-                              "expose",
-                              "study"
-                            ]
-                          },
-                          "node_id": {
-                            "type": "string",
-                            "pattern": "^node_[a-z0-9_]{2,40}$"
-                          },
-                          "time_of_day": {
-                            "type": "string",
-                            "enum": [
-                              "day",
-                              "night"
-                            ]
-                          },
-                          "weather": {
-                            "type": "string",
-                            "enum": [
-                              "clear",
-                              "solar_storm"
-                            ]
-                          }
-                        },
-                        "required": [
-                          "action",
-                          "node_id"
-                        ],
-                        "additionalProperties": false
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "relic_id",
-                      "facet_property",
-                      "test"
                     ],
                     "additionalProperties": false
                   }
