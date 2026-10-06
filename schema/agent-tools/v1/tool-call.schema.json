@@ -1,0 +1,890 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "allogaia.agent-tools/1"
+        },
+        "call_id": {
+          "type": "string",
+          "pattern": "^call_[a-z0-9]{8,26}$"
+        },
+        "tool": {
+          "type": "string",
+          "const": "list_intel"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "mission_id": {
+              "type": "string",
+              "pattern": "^msn_[a-z0-9]{8,26}$"
+            },
+            "intel_class": {
+              "type": "string",
+              "enum": [
+                "environment",
+                "fauna_flora",
+                "locals",
+                "psychic_void",
+                "route_access",
+                "artifact"
+              ]
+            }
+          },
+          "required": [
+            "mission_id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocol",
+        "call_id",
+        "tool",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "allogaia.agent-tools/1"
+        },
+        "call_id": {
+          "type": "string",
+          "pattern": "^call_[a-z0-9]{8,26}$"
+        },
+        "tool": {
+          "type": "string",
+          "const": "buy_intel"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "mission_id": {
+              "type": "string",
+              "pattern": "^msn_[a-z0-9]{8,26}$"
+            },
+            "listing_id": {
+              "type": "string",
+              "pattern": "^lst_[a-z0-9]{8,26}$"
+            },
+            "max_price": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000
+            }
+          },
+          "required": [
+            "mission_id",
+            "listing_id",
+            "max_price"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocol",
+        "call_id",
+        "tool",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "allogaia.agent-tools/1"
+        },
+        "call_id": {
+          "type": "string",
+          "pattern": "^call_[a-z0-9]{8,26}$"
+        },
+        "tool": {
+          "type": "string",
+          "const": "set_loadout"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "mission_id": {
+              "type": "string",
+              "pattern": "^msn_[a-z0-9]{8,26}$"
+            },
+            "allocation": {
+              "type": "object",
+              "properties": {
+                "survivability": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 5
+                },
+                "firepower": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 5
+                },
+                "charisma": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 5
+                },
+                "resistance": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 5
+                },
+                "utility": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 5
+                }
+              },
+              "required": [
+                "survivability",
+                "firepower",
+                "charisma",
+                "resistance",
+                "utility"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "mission_id",
+            "allocation"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocol",
+        "call_id",
+        "tool",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "allogaia.agent-tools/1"
+        },
+        "call_id": {
+          "type": "string",
+          "pattern": "^call_[a-z0-9]{8,26}$"
+        },
+        "tool": {
+          "type": "string",
+          "const": "set_departure"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "mission_id": {
+              "type": "string",
+              "pattern": "^msn_[a-z0-9]{8,26}$"
+            },
+            "depart": {
+              "type": "string",
+              "enum": [
+                "now",
+                "day",
+                "night"
+              ]
+            }
+          },
+          "required": [
+            "mission_id",
+            "depart"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocol",
+        "call_id",
+        "tool",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "allogaia.agent-tools/1"
+        },
+        "call_id": {
+          "type": "string",
+          "pattern": "^call_[a-z0-9]{8,26}$"
+        },
+        "tool": {
+          "type": "string",
+          "const": "look"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "mission_id": {
+              "type": "string",
+              "pattern": "^msn_[a-z0-9]{8,26}$"
+            }
+          },
+          "required": [
+            "mission_id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocol",
+        "call_id",
+        "tool",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "allogaia.agent-tools/1"
+        },
+        "call_id": {
+          "type": "string",
+          "pattern": "^call_[a-z0-9]{8,26}$"
+        },
+        "tool": {
+          "type": "string",
+          "const": "query_environment"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "mission_id": {
+              "type": "string",
+              "pattern": "^msn_[a-z0-9]{8,26}$"
+            },
+            "aspect": {
+              "type": "string",
+              "enum": [
+                "environment",
+                "fauna_flora",
+                "locals",
+                "psychic_void",
+                "route_access"
+              ]
+            }
+          },
+          "required": [
+            "mission_id",
+            "aspect"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocol",
+        "call_id",
+        "tool",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "allogaia.agent-tools/1"
+        },
+        "call_id": {
+          "type": "string",
+          "pattern": "^call_[a-z0-9]{8,26}$"
+        },
+        "tool": {
+          "type": "string",
+          "const": "recommend_branch"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "mission_id": {
+              "type": "string",
+              "pattern": "^msn_[a-z0-9]{8,26}$"
+            },
+            "branch_id": {
+              "type": "string",
+              "pattern": "^br_[a-z0-9]{2,16}$"
+            },
+            "confidence": {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ]
+            },
+            "rationale": {
+              "minItems": 1,
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "hazard_covered",
+                  "hazard_uncovered",
+                  "intel_corroborated",
+                  "intel_conflicting",
+                  "intel_stale",
+                  "intel_absent",
+                  "budget_limited",
+                  "reward_favoured",
+                  "faction_cost",
+                  "irreversible_avoided",
+                  "values_alignment"
+                ]
+              }
+            }
+          },
+          "required": [
+            "mission_id",
+            "branch_id",
+            "confidence",
+            "rationale"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocol",
+        "call_id",
+        "tool",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "allogaia.agent-tools/1"
+        },
+        "call_id": {
+          "type": "string",
+          "pattern": "^call_[a-z0-9]{8,26}$"
+        },
+        "tool": {
+          "type": "string",
+          "const": "choose_branch"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "mission_id": {
+              "type": "string",
+              "pattern": "^msn_[a-z0-9]{8,26}$"
+            },
+            "branch_id": {
+              "type": "string",
+              "pattern": "^br_[a-z0-9]{2,16}$"
+            },
+            "approval_id": {
+              "type": "string",
+              "pattern": "^apr_[a-z0-9]{8,26}$"
+            }
+          },
+          "required": [
+            "mission_id",
+            "branch_id",
+            "approval_id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocol",
+        "call_id",
+        "tool",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "allogaia.agent-tools/1"
+        },
+        "call_id": {
+          "type": "string",
+          "pattern": "^call_[a-z0-9]{8,26}$"
+        },
+        "tool": {
+          "type": "string",
+          "const": "test_relic"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "mission_id": {
+              "type": "string",
+              "pattern": "^msn_[a-z0-9]{8,26}$"
+            },
+            "relic_id": {
+              "type": "string",
+              "pattern": "^relic_[a-z0-9_]{2,40}$"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "carry",
+                "expose",
+                "study"
+              ]
+            }
+          },
+          "required": [
+            "mission_id",
+            "relic_id",
+            "action"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocol",
+        "call_id",
+        "tool",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "allogaia.agent-tools/1"
+        },
+        "call_id": {
+          "type": "string",
+          "pattern": "^call_[a-z0-9]{8,26}$"
+        },
+        "tool": {
+          "type": "string",
+          "const": "query_public_lore"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "topic_id": {
+              "type": "string",
+              "pattern": "^lore_[a-z0-9]{8,26}$"
+            }
+          },
+          "required": [
+            "topic_id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocol",
+        "call_id",
+        "tool",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "allogaia.agent-tools/1"
+        },
+        "call_id": {
+          "type": "string",
+          "pattern": "^call_[a-z0-9]{8,26}$"
+        },
+        "tool": {
+          "type": "string",
+          "const": "raise_uncertainty"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "mission_id": {
+              "type": "string",
+              "pattern": "^msn_[a-z0-9]{8,26}$"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "oracle_refused",
+                "unclassifiable_outcome",
+                "conflicting_objectives",
+                "low_confidence"
+              ]
+            }
+          },
+          "required": [
+            "mission_id",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocol",
+        "call_id",
+        "tool",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "allogaia.agent-tools/1"
+        },
+        "call_id": {
+          "type": "string",
+          "pattern": "^call_[a-z0-9]{8,26}$"
+        },
+        "tool": {
+          "type": "string",
+          "const": "draft_intel_listing"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "mission_id": {
+              "type": "string",
+              "pattern": "^msn_[a-z0-9]{8,26}$"
+            },
+            "claims": {
+              "minItems": 1,
+              "maxItems": 12,
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "observation"
+                      },
+                      "node_id": {
+                        "type": "string",
+                        "pattern": "^node_[a-z0-9_]{2,40}$"
+                      },
+                      "time_of_day": {
+                        "type": "string",
+                        "enum": [
+                          "day",
+                          "night"
+                        ]
+                      },
+                      "weather": {
+                        "type": "string",
+                        "enum": [
+                          "clear",
+                          "solar_storm"
+                        ]
+                      },
+                      "claim": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "intel_class": {
+                                "type": "string",
+                                "const": "environment"
+                              },
+                              "hazard_code": {
+                                "type": "string",
+                                "enum": [
+                                  "sandstorm",
+                                  "thin_atmosphere",
+                                  "thermal_extreme",
+                                  "seismic_tremor",
+                                  "toxic_dust"
+                                ]
+                              },
+                              "severity": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "low",
+                                  "moderate",
+                                  "high",
+                                  "lethal"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "intel_class",
+                              "hazard_code",
+                              "severity"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "intel_class": {
+                                "type": "string",
+                                "const": "fauna_flora"
+                              },
+                              "hazard_code": {
+                                "type": "string",
+                                "enum": [
+                                  "burrowing_predator",
+                                  "crystal_growth",
+                                  "spore_mould"
+                                ]
+                              },
+                              "severity": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "low",
+                                  "moderate",
+                                  "high",
+                                  "lethal"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "intel_class",
+                              "hazard_code",
+                              "severity"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "intel_class": {
+                                "type": "string",
+                                "const": "locals"
+                              },
+                              "hazard_code": {
+                                "type": "string",
+                                "enum": [
+                                  "corporate_security",
+                                  "claim_jumpers",
+                                  "valcore_retainers",
+                                  "wary_miners"
+                                ]
+                              },
+                              "severity": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "low",
+                                  "moderate",
+                                  "high",
+                                  "lethal"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "intel_class",
+                              "hazard_code",
+                              "severity"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "intel_class": {
+                                "type": "string",
+                                "const": "psychic_void"
+                              },
+                              "hazard_code": {
+                                "type": "string",
+                                "enum": [
+                                  "dream_intrusion",
+                                  "impossible_geometry",
+                                  "artifact_resonance"
+                                ]
+                              },
+                              "severity": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "low",
+                                  "moderate",
+                                  "high",
+                                  "lethal"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "intel_class",
+                              "hazard_code",
+                              "severity"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "intel_class": {
+                                "type": "string",
+                                "const": "route_access"
+                              },
+                              "hazard_code": {
+                                "type": "string",
+                                "enum": [
+                                  "collapsed_shaft",
+                                  "corporate_checkpoint",
+                                  "sealed_chamber",
+                                  "unstable_lift"
+                                ]
+                              },
+                              "severity": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "low",
+                                  "moderate",
+                                  "high",
+                                  "lethal"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "intel_class",
+                              "hazard_code",
+                              "severity"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "node_id",
+                      "time_of_day",
+                      "weather",
+                      "claim"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "artifact"
+                      },
+                      "relic_id": {
+                        "type": "string",
+                        "pattern": "^relic_[a-z0-9_]{2,40}$"
+                      },
+                      "facet_property": {
+                        "type": "string",
+                        "pattern": "^[a-z_]{3,40}$"
+                      },
+                      "test": {
+                        "type": "object",
+                        "properties": {
+                          "action": {
+                            "type": "string",
+                            "enum": [
+                              "carry",
+                              "expose",
+                              "study"
+                            ]
+                          },
+                          "node_id": {
+                            "type": "string",
+                            "pattern": "^node_[a-z0-9_]{2,40}$"
+                          },
+                          "time_of_day": {
+                            "type": "string",
+                            "enum": [
+                              "day",
+                              "night"
+                            ]
+                          },
+                          "weather": {
+                            "type": "string",
+                            "enum": [
+                              "clear",
+                              "solar_storm"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "action",
+                          "node_id"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "relic_id",
+                      "facet_property",
+                      "test"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "ask_price": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "bond": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000
+            }
+          },
+          "required": [
+            "mission_id",
+            "claims",
+            "ask_price",
+            "bond"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocol",
+        "call_id",
+        "tool",
+        "args"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}
