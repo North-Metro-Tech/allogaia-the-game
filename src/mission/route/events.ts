@@ -5,8 +5,8 @@ import { Ids } from '../../protocol/ids';
 import { INTEL_CLASSES, LOADOUT_AXES, LOADOUT_AXIS_MAX, SEVERITIES } from '../../protocol/vocab';
 
 /**
- * Route mission event log (NOR-542; seasonal spec §5). Same rules as the
- * v0 log: events are the only source of truth, parsed on read.
+ * Route mission event log (NOR-542; seasonal spec §5). Events are the only
+ * source of truth, parsed on read.
  */
 
 export const OUTCOME_TIERS = ['critical_success', 'success', 'partial_success', 'failure', 'critical_failure'] as const;

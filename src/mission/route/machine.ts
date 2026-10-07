@@ -16,7 +16,7 @@ import type { BranchT, ItemsT, OutcomeTier, NewRouteEvent, RouteAuthorityT, Rout
  *                 risk bands are re-read for leaving now (`exitsAt`)
  *   travel    -> [arrive_at] arrive at the next node
  *
- * Pure and deterministic, like the v0 machine: timed events carry the time
+ * Pure and deterministic: timed events carry the time
  * they were due, rolls are seeded per visit, so catching up after downtime
  * writes the same log as running live.
  */
