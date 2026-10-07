@@ -10,9 +10,10 @@ import type { BranchT, ItemsT, OutcomeTier, NewRouteEvent, RouteAuthorityT, Rout
  *   scheduled -> [depart_at] arrive at the route's first node
  *   arrive    -> roll the node's encounter under the conditions then, fire a
  *                matching counter, and pick up loot that fits the pack
- *             -> objective? resolve | overwhelmed? resolve | past deadline? resolve
+ *             -> overwhelmed? resolve | past deadline? resolve | objective? resolve
  *             -> otherwise open a checkpoint with the real exits
- *   checkpoint -> player approval, standing order, or hold expiry (withdraw)
+ *   checkpoint -> player approval, standing order, or hold expiry (withdraw);
+ *                 risk bands are re-read for leaving now (`exitsAt`)
  *   travel    -> [arrive_at] arrive at the next node
  *
  * Pure and deterministic, like the v0 machine: timed events carry the time
@@ -170,8 +171,8 @@ export function advance(s: RouteState, now: number, ctx: RouteContext): NewRoute
     } else if (cur.status === 'arrived') {
       const t = cur.last_at;
       if (cur.strain >= STRAIN_LIMIT) emit(resolution(cur, 'overwhelmed', t, ctx));
+      else if (t > cur.deadline) emit(resolution(cur, 'deadline', t, ctx)); // late at the objective is still late
       else if (cur.node === cur.objective) emit(resolution(cur, 'objective_reached', t, ctx));
-      else if (t > cur.deadline) emit(resolution(cur, 'deadline', t, ctx));
       else {
         const branches = branchesAt(cur, t, ctx);
         emit({ type: 'checkpoint_opened', mission_id: id, at: t, node: cur.node!, branches, hold_until: t + ctx.holdMs });
@@ -190,10 +191,20 @@ export function advance(s: RouteState, now: number, ctx: RouteContext): NewRoute
   }
 }
 
-/** A branch chosen by the player (through an approval) or by a standing order the server checks. */
-export function decide(s: RouteState, branchId: string, authority: RouteAuthorityT, now: number): NewRouteEvent {
+/**
+ * The open checkpoint's exits, with risk bands for leaving at `now`. A
+ * checkpoint can wait hours for the player while day turns to night, so the
+ * bands stored when it opened go stale; this is what `look` shows.
+ */
+export function exitsAt(s: RouteState, now: number, ctx: RouteContext): BranchT[] {
   if (s.status !== 'at_checkpoint') throw new MissionError('wrong_phase', 'no open checkpoint');
-  const b = s.checkpoint!.branches.find((x) => x.branch_id === branchId);
+  return s.checkpoint!.branches.map((b) => (b.to === null ? b : { ...b, risk: riskOf(ctx, b.to, now + b.travel_ms) }));
+}
+
+/** A branch chosen by the player (through an approval) or by a standing order the server checks against the risk now. */
+export function decide(s: RouteState, branchId: string, authority: RouteAuthorityT, now: number, ctx: RouteContext): NewRouteEvent {
+  if (s.status !== 'at_checkpoint') throw new MissionError('wrong_phase', 'no open checkpoint');
+  const b = exitsAt(s, now, ctx).find((x) => x.branch_id === branchId);
   if (!b) throw new MissionError('wrong_phase', `unknown branch ${branchId}`);
   if (authority.kind === 'hold_expired') throw new MissionError('approval_required', 'hold_expired is system-only');
   if (authority.kind === 'standing_order') {

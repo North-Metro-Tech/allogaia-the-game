@@ -1,16 +1,17 @@
 # DM response log (NOR-499)
 
-An append-only, hash-chained record of every answer VITRUVIUS gives a player agent, refusals included. It is written by `Gate` (`src/authz/gate.ts`) on every well-formed call.
+An append-only, hash-chained record of every answer VITRUVIUS gives a player agent, refusals included. It is written by `Gate` (`src/authz/gate.ts`) on every well-formed call, except refusals once the rate limit is hit: those go to the denial log only, so a flooding agent cannot grow this log past the cap.
 
 ## Used for
 
 * **Evidence.** `received(agent, mission, fact)` answers "did agent X receive fact F on mission M?" with the entries that delivered it. A fact can be pinned to a node, time of day and weather: each entry records the `context` (where the run was, under which conditions) when it was answered at a checkpoint. Forgery checks (NOR-518) and seller slashing (NOR-507) are built on this. Only oracle-attested observations count. Intel bought from another player is testimony, not oracle fact.
-* **Caps that survive restarts.** `rebuildGrant` replays successful calls to restore spend, queries per checkpoint, calls per phase, crafts, issued listings and branches, and observed hazards with their node and conditions (NOR-498).
+* **Caps that survive restarts.** `rebuildGrant` counts every logged call against the per-phase rate limit, and replays successful ones to restore spend, queries per checkpoint, crafts, spent approvals, issued listings and branches, and observed hazards with their node and conditions (NOR-498). Spent approvals are rebuilt on their own, so the player's approvals can be loaded back before or after.
+* **Withheld answers.** If the oracle acts but its result breaks the contract, nothing is sent to the agent. The call is still logged, with `error: oracle_result_withheld`, and its counters still count, because the action happened.
 
 ## Integrity
 
 * Each entry carries `prev_hash` and its own `hash`: sha256 over canonical JSON with sorted keys. Editing, removing or reordering any entry breaks the chain from that point.
-* `check()` re-reads the file and verifies the chain. `scheduleChainCheck` runs it on an interval. The log refuses to load if verification fails.
+* `check()` re-reads the file, verifies the chain, and checks the file still holds exactly what this process wrote (a chain cut short still verifies on its own). It reports problems and never throws. `scheduleChainCheck` runs it on an interval. The log refuses to load if verification fails.
 * A torn final line from a crash was never acknowledged, so it is dropped on load.
 * **Limit:** whoever controls the file can rewrite the whole chain consistently. To make that detectable, publish `head()` somewhere outside our control on a schedule. Candidates are the Chronicle and later an on-chain anchor. This is not done yet.
 

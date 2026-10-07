@@ -41,6 +41,8 @@ npm run build
 
 In the browser: `1`/`2`/`3` swap brains live, `r` resets the world.
 
+CI (`.github/workflows/ci.yml`) runs the build (typecheck included) and the tests on every pull request and every push to `main`.
+
 `?brain=remote` posts `{ perception }` to `VITE_BRAIN_URL` (see `.env.example`) and expects `{ action }` back. No server ships in this repo yet, so without one it logs `brain-error` and the world stays put.
 
 ## Not done yet (NOR-491)

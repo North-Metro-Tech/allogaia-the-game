@@ -1,13 +1,13 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { timeOfDay, type Season } from '../../../src/content/calendar';
+import { HELIOS_DAY_MS, timeOfDay, type Season } from '../../../src/content/calendar';
 import { loadWorld, type WorldT } from '../../../src/content/world';
 import { MissionError } from '../../../src/mission/errors';
 import { RouteEvent, type NewRouteEvent, type RouteEventT } from '../../../src/mission/route/events';
-import type { RouteState } from '../../../src/mission/route/machine';
-import { MissionQueue, RouteMissionService, type MissionRequestT } from '../../../src/mission/route/service';
+import { GAME_HOUR_MS, type RouteState } from '../../../src/mission/route/machine';
+import { MissionQueue, RouteMissionService, type MissionRequestT, type RouteDeps } from '../../../src/mission/route/service';
 import { StashEvent, StashService, type NewStashEvent, type StashEventT } from '../../../src/stash/stash';
 import { commit } from '../../../src/mission/resolver';
 import { FileEventStore, MemoryEventStore } from '../../../src/mission/store';
@@ -22,11 +22,11 @@ const season: Season = { start: Date.UTC(2026, 9, 6), seed: 'season-1-seed', sol
 const FULL = { survivability: 5, firepower: 5, charisma: 5, resistance: 5, utility: 5 };
 const approve = (n: number) => ({ kind: 'player_approval' as const, approval_id: `apr_test${String(n).padStart(4, '0')}` });
 
-function setup(store = new MemoryEventStore<RouteEventT, NewRouteEvent>(RouteEvent), withStash = true) {
+function setup(store = new MemoryEventStore<RouteEventT, NewRouteEvent>(RouteEvent), withStash = true, deps: Pick<RouteDeps, 'config' | 'onError'> = {}) {
   const clock = { t: season.start + 30 * 60 * 1000 }; // daytime
   const stashStore = new MemoryEventStore<StashEventT, NewStashEvent>(StashEvent);
   const stash = new StashService({ store: stashStore, world, now: () => clock.t });
-  const svc = new RouteMissionService({ store, world, season, now: () => clock.t, secret: 'test-secret', stash: withStash ? stash : undefined });
+  const svc = new RouteMissionService({ store, world, season, now: () => clock.t, secret: 'test-secret', stash: withStash ? stash : undefined, ...deps });
   return { clock, svc, store, stash, stashStore };
 }
 type Arrived = Extract<RouteEventT, { type: 'arrived' }>;
@@ -74,6 +74,24 @@ describe('route missions', () => {
     expect(commit(end.outcome!.seed)).toBe(end.seed_commit);
     const arrivals = x.store.read('msn_route00001').filter((e) => e.type === 'arrived').map((e) => (e as { node: string }).node);
     expect(arrivals).toEqual(world.missions[0]!.route);
+  });
+
+  it('reaching the objective after the deadline is a failure', () => {
+    // No waiting, the route takes 5.5 game hours: a 5-hour window runs out on the last leg.
+    const x = setup(undefined, true, { config: { objectiveWindowMs: 5 * GAME_HOUR_MS } });
+    x.svc.commission(req('msn_route00001'));
+    const end = drive(x, 'msn_route00001', kind('continue'));
+    expect(end).toMatchObject({ node: 'node_ancient_chamber', outcome: { reason: 'deadline', tier: 'failure' } });
+  });
+
+  it('risk bands are re-read for leaving now: a checkpoint that waits into the night shows the night', () => {
+    const x = setup();
+    x.svc.commission(req('msn_route00001'));
+    const opened = x.svc.get('msn_route00001').checkpoint!.branches.find((b) => b.kind === 'continue')!;
+    expect(opened).toMatchObject({ to: 'node_red_sand_sea', risk: 'medium' }); // by day: a moderate sandstorm
+    x.clock.t += 3 * H; // the player answers after dark
+    expect(timeOfDay(season, x.clock.t)).toBe('night');
+    expect(x.svc.exits('msn_route00001').find((b) => b.kind === 'continue')).toMatchObject({ branch_id: opened.branch_id, risk: 'high' }); // thermal extremes
   });
 
   it('checkpoints offer the real exits, with off-path detours marked and a risk band each', () => {
@@ -288,6 +306,18 @@ describe('guards', () => {
     expect(code(() => x.svc.decide('msn_guard00001', detourOrWithdraw.branch_id, { kind: 'hold_expired' }))).toBe('approval_required');
   });
 
+  it('a standing order is checked against the risk of leaving now, not when the checkpoint opened', () => {
+    const x = setup();
+    const orders = { rule_id: 'rule_medium001', max_risk: 'medium' as const };
+    const s = x.svc.commission(req('msn_guard00002', { depart: { time_of_day: 'night' }, standing_orders: orders }));
+    x.clock.t = s.depart_at;
+    const parked = x.svc.tick()[0]!; // the next leg is high risk by night
+    const go = parked.checkpoint!.branches.find((b) => b.kind === 'continue')!.branch_id;
+    expect(code(() => x.svc.decide('msn_guard00002', go, { kind: 'standing_order', rule_id: orders.rule_id }))).toBe('approval_required');
+    x.clock.t = s.depart_at + HELIOS_DAY_MS / 2; // day again: medium
+    expect(x.svc.decide('msn_guard00002', go, { kind: 'standing_order', rule_id: orders.rule_id }).status).toBe('travelling');
+  });
+
 });
 
 describe('queue and restarts', () => {
@@ -312,6 +342,29 @@ describe('queue and restarts', () => {
     for (let i = 1; i < ids.length; i++) {
       expect(x.svc.get(ids[i]!).depart_at).toBeGreaterThanOrEqual(x.store.read(ids[i - 1]!).at(-1)!.at);
     }
+  });
+
+  it('a queued request that can never start is dropped, and holds up no one', () => {
+    const x = setup();
+    const q = new MissionQueue();
+    q.enqueue('player_aaron', req('msn_toobig0001', { kit: { rcp_lift_brace: 99 } })); // bigger than any pack
+    q.enqueue('player_aaron', req('msn_fine000001'));
+    q.enqueue('player_other', req('msn_other00001', { player_id: 'player_other' }));
+    expect(() => q.pump(x.svc)).toThrow(/1 queued mission/); // no handler: reported once every queue has run
+    expect(q.list('player_aaron').map((r) => r.mission_id)).toEqual(['msn_fine000001']);
+    for (const id of ['msn_fine000001', 'msn_other00001']) expect(x.svc.get(id).status).toBe('at_checkpoint');
+  });
+
+  it('one corrupt mission log holds up no other mission', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'allogaia-route-'));
+    const failed: string[] = [];
+    const x = setup(new FileEventStore<RouteEventT, NewRouteEvent>(dir, RouteEvent) as never, true, { onError: (id) => failed.push(id) });
+    x.svc.commission(req('msn_broken0001'));
+    x.svc.commission(req('msn_healthy001'));
+    writeFileSync(join(dir, 'msn_broken0001.jsonl'), 'not json\n');
+    x.clock.t += 25 * H; // past every hold window
+    expect(x.svc.tick().map((s) => [s.mission_id, s.outcome?.reason])).toEqual([['msn_healthy001', 'withdrew']]);
+    expect(failed).toEqual(['msn_broken0001']);
   });
 
   it('a restarted server resumes a route mission from its file log', () => {

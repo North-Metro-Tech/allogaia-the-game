@@ -48,7 +48,7 @@ export function oracle(svc: RouteMissionService, stash: StashService, now: () =>
         const c = conditionsAt(season, now());
         return {
           node_id: s.node, oracle_text: describeNode(world, s.node!, c).text, time_of_day: c.time_of_day, weather: c.weather,
-          branches: s.checkpoint!.branches.map((b) => ({ branch_id: b.branch_id, kind: b.kind, to: b.to, risk: b.risk, travel_hours: b.travel_ms / GAME_HOUR_MS })),
+          branches: svc.exits(call.args.mission_id).map((b) => ({ branch_id: b.branch_id, kind: b.kind, to: b.to, risk: b.risk, travel_hours: b.travel_ms / GAME_HOUR_MS })),
         };
       }
       case 'query_environment': return { observations: [obs('obs_a1b2c3d4', 'environment', 'sandstorm')], queries_remaining: 9 };

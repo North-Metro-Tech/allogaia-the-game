@@ -16,8 +16,10 @@ import { observationKey, type MissionGrant, type Session } from './session';
 export const LIMITS = {
   /** Oracle queries per checkpoint (GDD v2.0 §7: 10 per phase). */
   queriesPerCheckpoint: 10,
-  /** Any calls per phase window, against flooding. */
+  /** Any calls per phase window, refusals included, against flooding. */
   callsPerPhase: 40,
+  /** Calls per hour that touch none of the session's missions: lore, and probes at ids it does not own. */
+  callsPerHourOffMission: 60,
 } as const;
 
 /** Internal reason codes. Logged, never sent to the agent. */
@@ -96,6 +98,11 @@ export function phaseWindow(m: RouteState | null): string {
   return `${phaseOf(m)}:${m?.checkpoints ?? 0}`;
 }
 
+/** Rate-limit window for calls outside the session's missions. */
+export function offMissionWindow(now: number): string {
+  return `off_mission:${Math.floor(now / 3_600_000)}`;
+}
+
 const PREP: readonly Phase[] = ['pre_departure'];
 const TOOL_PHASES: Record<Exclude<ToolName, 'query_public_lore'>, readonly Phase[]> = {
   list_intel: PREP,
@@ -126,19 +133,22 @@ export interface AuthContext {
 
 export function authorise(call: ToolCallT, ctx: AuthContext): Verdict {
   const deny = (reason: DenialReason): Verdict => ({ ok: false, reason });
+  // Rate limits come first: a refused call still costs the session a call, so refusals cannot be spammed either.
+  const offMissionFlood = () => (ctx.session.calls.get(offMissionWindow(ctx.now)) ?? 0) >= LIMITS.callsPerHourOffMission;
 
   if (call.tool === 'query_public_lore') {
+    if (offMissionFlood()) return deny('rate_limited');
     const needed = ctx.lore.get(call.args.topic_id);
     if (needed === undefined) return deny('unknown_topic');
     return needed > ctx.session.clearance ? deny('clearance') : { ok: true };
   }
 
   const grant = ctx.session.missions.get(call.args.mission_id);
-  if (!grant) return deny('foreign_mission');
+  if (!grant) return deny(offMissionFlood() ? 'rate_limited' : 'foreign_mission');
 
   const m = ctx.mission(call.args.mission_id);
-  if (!TOOL_PHASES[call.tool].includes(phaseOf(m))) return deny('wrong_phase');
   if ((grant.calls.get(phaseWindow(m)) ?? 0) >= LIMITS.callsPerPhase) return deny('rate_limited');
+  if (!TOOL_PHASES[call.tool].includes(phaseOf(m))) return deny('wrong_phase');
 
   return check(call, grant, m, ctx.now) ?? { ok: true };
 }
@@ -189,7 +199,7 @@ function check(call: ToolCallT, grant: MissionGrant, m: RouteState | null, now: 
       if (!issuedHere(grant, m!, call.args.branch_id)) return deny('unknown_branch');
       const approval = grant.approvals.get(call.args.approval_id);
       if (!approval) return deny('unknown_approval');
-      if (approval.used) return deny('approval_used');
+      if (grant.usedApprovals.has(call.args.approval_id)) return deny('approval_used');
       if (now > approval.expires_at) return deny('approval_expired');
       return approval.branch_id === call.args.branch_id ? undefined : deny('approval_mismatch');
     }
