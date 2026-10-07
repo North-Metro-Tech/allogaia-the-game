@@ -15,6 +15,9 @@ import { PROTOCOL, type ToolCallT } from '../../src/protocol/agentTools';
 import { StashEvent, StashService, type NewStashEvent, type StashEventT } from '../../src/stash/stash';
 import { FULL, oracle as routeOracle, season, world as hollow } from '../helpers/world';
 
+// As on Windows, where a handle opened to append cannot truncate: a torn tail must be cut through another.
+vi.mock('node:fs', async (importOriginal) => (await import('../helpers/fs')).appendCannotTruncate(await importOriginal()));
+
 // The real thing, unless a test makes it fail.
 vi.mock('../../src/mission/durable', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/mission/durable')>();
@@ -220,6 +223,17 @@ describe('tamper evidence', () => {
     expect(w.log.check()).toMatchObject({ ok: true, length: 9 });
     expect(new DmLog({ file, playerKey: KEY }).all().at(-1)).toMatchObject({ seq: 9, prev_hash: head });
   });
+
+  it('an unterminated tail is reported unless it is the torn write found on load', () => {
+    const file = tmpFile();
+    const { log } = playOneLeg(file);
+    appendFileSync(file, '{"seq":9,"at":'); // after this log's own writes: not a crash it saw
+    expect(log.check()).toMatchObject({ ok: false, broken_at: 9, reason: expect.stringMatching(/unterminated/) });
+    const fresh = new DmLog({ file, playerKey: KEY }); // loads it as a crash's torn write
+    expect(fresh.check()).toEqual({ ok: true, length: 8, head: log.head() });
+    appendFileSync(file, '1'); // grown since
+    expect(fresh.check()).toMatchObject({ ok: false, broken_at: 9, reason: expect.stringMatching(/unterminated/) });
+  });
 });
 
 describe('one writer', () => {
@@ -247,6 +261,27 @@ describe('one writer', () => {
     expect(w.log.check()).toMatchObject({ ok: true, length: 8 });
     expect(() => w.call('raise_uncertainty', uncertain)).toThrow(`held by live process ${process.ppid}`);
     expect(readFileSync(other, 'utf8')).toBe(readFileSync(file, 'utf8'));
+  });
+
+  it('two logs that loaded the same torn tail: once the first has cut it and recorded, the second refuses, even when the sizes match', () => {
+    const file = tmpFile();
+    playOneLeg(file);
+    // How long the first's line will be, found on a copy: the torn tail is made just as long.
+    const probe = join(mkdtempSync(join(tmpdir(), 'allogaia-dmlog-')), 'dm.jsonl');
+    copyFileSync(file, probe);
+    world(probe, T0 + H).call('raise_uncertainty', uncertain);
+    const length = readFileSync(probe).length - readFileSync(file).length;
+    appendFileSync(file, '{"seq":9,"at":'.padEnd(length, '0'));
+    const size = readFileSync(file).length;
+    const first = world(file, T0 + H);
+    const second = world(file, T0 + H);
+    first.call('raise_uncertainty', uncertain);
+    const written = readFileSync(file);
+    expect(written.length).toBe(size); // the size check alone would take the first's line for the torn tail
+    expect(() => second.call('raise_uncertainty', uncertain)).toThrow(/another writer/);
+    expect(second.log.all()).toHaveLength(8);
+    expect(readFileSync(file)).toEqual(written); // the first's line is not cut off
+    expect(new DmLog({ file, playerKey: KEY }).check()).toMatchObject({ ok: true, length: 9, head: first.log.head() });
   });
 });
 

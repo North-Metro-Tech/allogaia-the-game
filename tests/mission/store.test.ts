@@ -1,15 +1,18 @@
 import { spawn } from 'node:child_process';
-import { appendFileSync, copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'rolldown';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { MissionError } from '../../src/mission/errors';
 import { RouteEvent, type NewRouteEvent, type RouteEventT } from '../../src/mission/route/events';
 import { RouteMissionService } from '../../src/mission/route/service';
 import { FileEventStore } from '../../src/mission/store';
 import { fileURLToPath } from 'node:url';
 import { HOLLOW, loadHollow, MINE, request, season } from './fixtures';
+
+// As on Windows, where a handle opened to append cannot truncate: a torn tail must be cut through another.
+vi.mock('node:fs', async (importOriginal) => (await import('../helpers/fs')).appendCannotTruncate(await importOriginal()));
 
 const world = loadHollow();
 
@@ -22,6 +25,13 @@ const fileStore = (dir: string) => new FileEventStore<RouteEventT, NewRouteEvent
 const service = (dir: string, t: number) => {
   const clock = { t };
   return { clock, svc: new RouteMissionService({ store: fileStore(dir), world, season, now: () => clock.t, secret: 'test-secret' }) };
+};
+
+/** Bundles a runner script into `dir`, so a plain node child can run it. */
+const bundle = async (name: string, dir: string) => {
+  const file = join(dir, 'runner.mjs');
+  await build({ input: new URL(`./${name}`, import.meta.url).pathname, platform: 'node', output: { file, format: 'esm' }, logLevel: 'silent' });
+  return file;
 };
 
 /** A process that has already exited, so its pid is free. */
@@ -77,6 +87,7 @@ describe('FileEventStore', () => {
     expect(service(other, T0).svc.get(MINE).status).toBe('at_checkpoint');
     expect(readFileSync(file, 'utf8')).toBe(bytes);
     expect(store.missionIds()).toEqual([MINE]);
+    expect(readdirSync(other).sort()).toEqual(['.writer.lock', `${MINE}.jsonl`]); // the failed attempt's temp file is gone too
   });
 
   it('takes over a stale lock: a dead process, or no pid at all', async () => {
@@ -85,8 +96,29 @@ describe('FileEventStore', () => {
       writeFileSync(join(dir, '.writer.lock'), holder);
       service(dir, T0).svc.commission(request(MINE));
       expect(readFileSync(join(dir, '.writer.lock'), 'utf8')).toBe(String(process.pid));
+      expect(readdirSync(dir).sort()).toEqual(['.writer.lock', `${MINE}.jsonl`]); // no temp file left behind
     }
   });
+
+  it('a lock naming this process is ours, even in a directory it has not locked before', () => {
+    const dir = tmp();
+    writeFileSync(join(dir, '.writer.lock'), String(process.pid)); // left by an earlier run that had our pid, say
+    service(dir, T0).svc.commission(request(MINE));
+    expect(fileStore(dir).read(MINE)).toHaveLength(3);
+    expect(readFileSync(join(dir, '.writer.lock'), 'utf8')).toBe(String(process.pid));
+  });
+
+  it('a process that exits normally releases its lock', async () => {
+    const dir = tmp();
+    const runner = await bundle('exit-runner.ts', tmp());
+    const child = spawn(process.execPath, [runner, dir, String(T0), fileURLToPath(HOLLOW)], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    child.stdout.on('data', (b: Buffer) => (out += b.toString()));
+    expect(await new Promise((r) => child.once('close', r))).toBe(0);
+    expect(out).toBe('LOCKED\n'); // it did take the lock
+    expect(fileStore(dir).read(MINE)).toHaveLength(3);
+    expect(readdirSync(dir)).toEqual([`${MINE}.jsonl`]); // and released it on the way out
+  }, 20_000);
 
   it('throws on corruption that is not a torn final write', () => {
     const dir = tmp();
@@ -117,13 +149,7 @@ describe('FileEventStore', () => {
 describe('crash resilience', () => {
   it('a route mission survives SIGKILL and resumes from its log', async () => {
     const dir = tmp();
-    const runner = join(dir, 'runner.mjs');
-    await build({
-      input: new URL('./crash-runner.ts', import.meta.url).pathname,
-      platform: 'node',
-      output: { file: runner, format: 'esm' },
-      logLevel: 'silent',
-    });
+    const runner = await bundle('crash-runner.ts', dir);
 
     const child = spawn(process.execPath, [runner, dir, String(T0), fileURLToPath(HOLLOW)], { stdio: ['ignore', 'pipe', 'inherit'] });
     await new Promise<void>((resolve, reject) => {

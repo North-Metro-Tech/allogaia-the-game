@@ -108,7 +108,11 @@ export type FactQuery = ({ observation_id: string } | { intel_class: string; haz
 };
 
 export interface DmLogOptions {
-  /** JSON Lines file, written by one process at a time (`<file>.lock`). Omit for an in-memory log (tests). */
+  /**
+   * JSON Lines file, written by one process at a time (`<file>.lock`): processes on one host in one
+   * pid namespace (see `acquireWriterLock`), so never two writers across containers or hosts sharing it.
+   * Omit for an in-memory log (tests).
+   */
   file?: string;
   /** Key for pseudonymising player ids. Keep it out of the log's storage. */
   playerKey: string;
@@ -118,8 +122,10 @@ export class DmLog {
   private entries: DmEntryT[] = [];
   /** Bytes of the file this instance has loaded or written: whole lines only. */
   private bytes = 0;
-  /** A torn final line found on load, left in place until `record` cuts it off. */
+  /** A torn final line, found on load or left by a failed write, left in place until `record` cuts it off. */
   private torn = 0;
+  /** Why `record` refuses: a failed write may have left a whole line, so what the file should hold is unknown. */
+  private halted: string | null = null;
 
   constructor(private readonly opts: DmLogOptions) {
     if (opts.file && existsSync(opts.file)) this.entries = this.load(opts.file);
@@ -168,32 +174,80 @@ export class DmLog {
 
   /**
    * Writes one line, under the single-writer lock. The file must hold exactly what this
-   * instance loaded or wrote (plus the torn tail found on load, cut off here); anything
+   * instance loaded or wrote (plus the torn tail it knows of, cut off here first); anything
    * else means another writer has extended the chain, so writing would fork it.
    * Every step that can fail comes before the write, bar the write itself, its fsync and the
-   * close: a failure there that left anything in the file leaves it longer than `bytes`, so
-   * every later `record` refuses rather than reuse the seq.
+   * close: if one of those throws, `failedWrite` works out what reached the file.
    */
   private append(file: string, line: string): void {
+    if (this.halted) throw new Error(this.halted);
     acquireWriterLock(`${file}.lock`);
-    const fd = openSync(file, 'a+');
+    if (this.torn > 0) this.cutTorn(file);
+    const fd = openSync(file, 'a');
+    let writing = false;
+    let failure: { err: unknown } | null = null;
     try {
       const size = fstatSync(fd).size;
-      if (size !== this.bytes) {
-        if (size !== this.bytes + this.torn || !stillTorn(fd, this.bytes, this.torn)) {
-          throw new Error(`DM response log ${file} is ${size} bytes, expected ${this.bytes}: another writer has used it, so nothing was written`);
-        }
-        ftruncateSync(fd, this.bytes);
-      }
-      this.torn = 0;
+      if (size !== this.bytes) throw new Error(`DM response log ${file} is ${size} bytes, expected ${this.bytes}: another writer has used it, so nothing was written`);
       // The file's first line: its directory entry must survive a power loss too. Synced before the
       // write, so if that fails nothing is written and the next record, still on an empty file, tries again.
       if (this.bytes === 0) fsyncDir(dirname(file));
+      writing = true;
       writeFileSync(fd, line); // all of it or a throw: a short write must not pass for a whole line
       fsyncSync(fd);
+    } catch (err) {
+      failure = { err };
+    }
+    try {
+      closeSync(fd);
+    } catch (err) {
+      failure ??= { err }; // a failed close must not hide the error before it
+    }
+    if (failure) {
+      if (writing) this.failedWrite(file, failure.err);
+      throw failure.err;
+    }
+  }
+
+  /**
+   * Cuts off the torn tail, through a handle that may truncate (on Windows, one opened to append
+   * may not), while it is still just that: the same length, with no line end in it. Same length
+   * is not enough: another writer's line can be exactly as long. Anything else was written
+   * since, and is left in place for `append` to refuse.
+   */
+  private cutTorn(file: string): void {
+    let fd: number;
+    try {
+      fd = openSync(file, 'r+');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      this.torn = 0; // gone, tail and all: `append` recreates the file and its size check decides
+      return;
+    }
+    try {
+      const size = fstatSync(fd).size;
+      if (size === this.bytes + this.torn && stillTorn(fd, this.bytes, this.torn)) ftruncateSync(fd, this.bytes);
+      else if (size !== this.bytes) return; // neither the torn tail nor gone: kept, so `append` refuses
     } finally {
       closeSync(fd);
     }
+    this.torn = 0;
+  }
+
+  /**
+   * After the write, its fsync or the close threw. Part of a line in the file is a torn tail, cut
+   * off by the next record as after a load. A whole line may or may not be durable, so this
+   * instance can no longer say what the file should hold: it records nothing more, and says why.
+   */
+  private failedWrite(file: string, err: unknown): void {
+    let tail: Buffer | null = null;
+    try {
+      tail = readFrom(file, this.bytes);
+    } catch {
+      // Unreadable: no telling what landed.
+    }
+    if (tail && !tail.includes(0x0a)) this.torn = tail.length;
+    else this.halted = `DM response log ${file}: an earlier write failed (${(err as Error).message}) after its line may have reached the file, so this log cannot tell whether that entry is durable and records nothing more; reload the log`;
   }
 
   /**
@@ -203,14 +257,14 @@ export class DmLog {
    */
   check(): Verification {
     if (!this.opts.file) return verify(this.entries);
-    let lines: string[];
+    let buf: Buffer;
     try {
-      const text = readFileSync(this.opts.file, 'utf8');
-      // A torn final line is a write that never completed, not an entry: ignored, as on load.
-      lines = text.slice(0, text.lastIndexOf('\n') + 1).split('\n').filter((l) => l.length > 0);
+      buf = readFileSync(this.opts.file);
     } catch (err) {
       return { ok: false, broken_at: 0, reason: `log unreadable: ${(err as Error).message}` };
     }
+    const whole = buf.lastIndexOf(0x0a) + 1;
+    const lines = buf.subarray(0, whole).toString('utf8').split('\n').filter((l) => l.length > 0);
     const entries: DmEntryT[] = [];
     for (const [i, line] of lines.entries()) {
       const e = parseLine(line);
@@ -221,6 +275,11 @@ export class DmLog {
     if (!v.ok) return v;
     for (let i = 0; i < Math.max(entries.length, this.entries.length); i++) {
       if (entries[i]?.hash !== this.entries[i]?.hash) return { ok: false, broken_at: i + 1, reason: 'file differs from the entries written' };
+    }
+    // A partial final line is a write that never completed, not an entry, but only the torn tail this
+    // instance knows of and has yet to cut off passes: any other was written, or grown, since.
+    if (whole < buf.length && (whole !== this.bytes || buf.length !== this.bytes + this.torn)) {
+      return { ok: false, broken_at: entries.length + 1, reason: 'unterminated final line that is not the torn write this log found' };
     }
     return v;
   }
@@ -283,6 +342,17 @@ export class DmLog {
       .split('\n')
       .filter((l) => l.length > 0)
       .map((l) => DmEntry.parse(JSON.parse(l)));
+  }
+}
+
+/** The file's bytes from `at` on. */
+function readFrom(file: string, at: number): Buffer {
+  const fd = openSync(file, 'r');
+  try {
+    const tail = Buffer.alloc(Math.max(0, fstatSync(fd).size - at));
+    return tail.subarray(0, readSync(fd, tail, 0, tail.length, at));
+  } finally {
+    closeSync(fd);
   }
 }
 

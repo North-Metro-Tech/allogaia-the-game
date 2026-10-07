@@ -1,4 +1,4 @@
-import { closeSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, fsyncSync, linkSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 /**
@@ -79,33 +79,75 @@ function alive(pid: number): boolean {
 
 /**
  * Takes the single-writer lock at `lockPath` for this process, or throws if another live
- * process holds it. Re-entrant within a process. A lock naming a dead process, or no pid at
- * all, is stale and is taken over. Released on exit; a process killed outright leaves a
- * stale lock. Take it on the first write, so a process that only reads never does.
+ * process holds it. Re-entrant within a process. Take it on the first write, so a process
+ * that only reads never does. Released on exit; a process killed outright leaves a stale lock.
+ *
+ * The lock is published whole (see `publish`), so a live process's lock is never seen empty:
+ * an empty or garbled one can only be left by a crash. That, or a lock naming a dead process,
+ * is stale and is taken over. One race is left open: two processes that find the same stale
+ * lock at the same moment can both take it over, the second unlinking the first's new lock
+ * as if it were the stale one.
+ *
+ * Limits: processes on one host, in one pid namespace, on a filesystem with hard links.
+ * Containers or hosts sharing a volume must not run two writers on it: a pid from another
+ * namespace may look dead here, or equal ours.
  */
 export function acquireWriterLock(lockPath: string): void {
   const lock = resolve(lockPath);
   if (held.has(lock)) return;
   for (let attempt = 0; ; attempt++) {
-    try {
-      writeFileSync(lock, String(process.pid), { flag: 'wx' });
-      break;
-    } catch (err) {
-      if (code(err) !== 'EEXIST') throw err;
-    }
+    if (publish(lock)) break;
     const pid = holder(lock);
     if (pid === process.pid) break; // ours: another instance here, or an earlier run that had our pid
     if (pid !== null && alive(pid)) throw new Error(`${lock} is held by live process ${pid}: only one process may write here`);
     if (attempt > 0) throw new Error(`${lock} is stale but could not be taken over`);
-    try {
-      unlinkSync(lock);
-    } catch (err) {
-      if (code(err) !== 'ENOENT') throw err;
-    }
+    unlinkIfThere(lock);
   }
   held.add(lock);
   if (!hooked) {
     process.on('exit', releaseAll);
     hooked = true;
+  }
+}
+
+/**
+ * Creates `lock` naming this process, whole or not at all: the pid goes into a temp file beside
+ * it, fsynced, then hard-linked into place, which fails if a lock is already there (false).
+ * Opening the lock itself exclusively would leave it empty until the pid was written, and an
+ * empty lock reads as stale. The temp file goes either way.
+ */
+function publish(lock: string): boolean {
+  const tmp = `${lock}.${process.pid}`;
+  // A leftover from a crash under this pid may still be linked to the live lock: writing through it would empty that.
+  unlinkIfThere(tmp);
+  try {
+    const fd = openSync(tmp, 'wx');
+    try {
+      writeFileSync(fd, String(process.pid));
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    try {
+      linkSync(tmp, lock);
+    } catch (err) {
+      if (code(err) === 'EEXIST') return false; // a lock is already there
+      throw err;
+    }
+    return true;
+  } finally {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // Harmless if left: only a later publish under this pid would use the name, and it removes the file first.
+    }
+  }
+}
+
+function unlinkIfThere(file: string): void {
+  try {
+    unlinkSync(file);
+  } catch (err) {
+    if (code(err) !== 'ENOENT') throw err;
   }
 }

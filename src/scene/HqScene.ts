@@ -25,6 +25,8 @@ export class HqScene extends Phaser.Scene {
   private busy = false;
   /** Bumped by reset(); a step that resolves under an older generation belongs to a discarded world. */
   private generation = 0;
+  /** One per generation; reset() aborts it so the old world's brain request does not run on. */
+  private aborter = new AbortController();
 
   private agent!: Phaser.GameObjects.Container;
   private screen!: Phaser.GameObjects.Rectangle;
@@ -59,8 +61,10 @@ export class HqScene extends Phaser.Scene {
   }
 
   private reset(): void {
-    // Orphan any step still in flight: its result is dropped and its busy flag no longer gates the new world.
+    // Orphan any step still in flight: its brain request is aborted, its result dropped and its busy flag no longer gates the new world.
     this.generation += 1;
+    this.aborter.abort();
+    this.aborter = new AbortController();
     this.busy = false;
     this.world = new World('bay');
     this.api = new CapabilityApi(this.world);
@@ -70,12 +74,14 @@ export class HqScene extends Phaser.Scene {
     this.renderTerminal('idle');
     this.log = [];
     this.pushLog('world reset');
+    this.renderHud();
   }
 
   private setBrain(id: string): void {
     this.brainId = id;
     this.loop.brain = this.brainFor(id);
     this.pushLog(`brain -> ${id}`);
+    this.renderHud();
   }
 
   private brainFor(id: string): Brain {
@@ -87,11 +93,16 @@ export class HqScene extends Phaser.Scene {
   private async tick(): Promise<void> {
     if (this.busy) return;
     const generation = this.generation;
+    const { signal } = this.aborter;
     this.busy = true;
     try {
-      const step = await this.loop.step();
+      const step = await this.loop.step(signal);
       // r was pressed while the brain was deciding: the step happened in the old world, so drop it.
       if (generation === this.generation) this.present(step);
+    } catch (err) {
+      // A failure after r belongs to the old world too, so it stays out of the new one's log.
+      if (generation === this.generation) throw err;
+      console.debug('stale tick failed', err);
     } finally {
       // A stale step must not clear the flag of a step running in the new world.
       if (generation === this.generation) this.busy = false;
@@ -113,6 +124,10 @@ export class HqScene extends Phaser.Scene {
     } else if (e.type === 'rejected') {
       this.cameras.main.shake(120, 0.004);
     }
+    this.renderHud();
+  }
+
+  private renderHud(): void {
     const p = this.api.perceive();
     this.hud.setText([
       'ALLOGAIA · STA HQ · NOR-491 prototype',
