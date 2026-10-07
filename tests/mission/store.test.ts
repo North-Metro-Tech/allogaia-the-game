@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'rolldown';
@@ -24,18 +24,68 @@ const service = (dir: string, t: number) => {
   return { clock, svc: new RouteMissionService({ store: fileStore(dir), world, season, now: () => clock.t, secret: 'test-secret' }) };
 };
 
+/** A process that has already exited, so its pid is free. */
+const deadPid = async () => {
+  const child = spawn(process.execPath, ['-e', '']);
+  await new Promise((r) => child.once('exit', r));
+  return child.pid!;
+};
+
 describe('FileEventStore', () => {
   it('drops a torn final write and keeps going', () => {
     const dir = tmp();
     service(dir, T0).svc.commission(request(MINE)); // commissioned, arrived, checkpoint_opened
     const file = join(dir, `${MINE}.jsonl`);
     const before = readFileSync(file, 'utf8');
-    appendFileSync(file, '{"seq":4,"mission_id":"msn_crash'); // crash mid-write
+    const torn = '{"seq":4,"mission_id":"msn_crash';
+    appendFileSync(file, torn); // crash mid-write
 
     const restarted = service(dir, T0 + 25 * H); // past the hold window
     expect(restarted.svc.get(MINE).seq).toBe(3);
-    expect(readFileSync(file, 'utf8')).toBe(before);
+    expect(readFileSync(file, 'utf8')).toBe(before + torn); // reading writes nothing
     expect(restarted.svc.tick()[0]!.outcome!.reason).toBe('withdrew'); // the missed check-in
+    const after = readFileSync(file, 'utf8');
+    expect(after.startsWith(before) && after.endsWith('\n')).toBe(true); // the append cut the torn tail first
+    const seqs = after.slice(before.length).trimEnd().split('\n').map((l) => JSON.parse(l).seq);
+    expect(seqs).toEqual(Array.from({ length: restarted.svc.get(MINE).seq - 3 }, (_, i) => i + 4));
+  });
+
+  it('reading a torn tail leaves the file untouched and takes no lock', () => {
+    const dir = tmp();
+    service(dir, T0).svc.commission(request(MINE));
+    const copy = tmp();
+    const file = join(copy, `${MINE}.jsonl`);
+    copyFileSync(join(dir, `${MINE}.jsonl`), file);
+    appendFileSync(file, '{"seq":4,"mission_id":"msn_crash');
+    const bytes = readFileSync(file, 'utf8');
+    expect(fileStore(copy).read(MINE)).toHaveLength(3);
+    expect(readFileSync(file, 'utf8')).toBe(bytes);
+    expect(existsSync(join(copy, '.writer.lock'))).toBe(false);
+  });
+
+  it('refuses to append while another live process holds the lock; reads still work', () => {
+    const dir = tmp();
+    service(dir, T0).svc.commission(request(MINE));
+    const other = tmp();
+    const file = join(other, `${MINE}.jsonl`);
+    copyFileSync(join(dir, `${MINE}.jsonl`), file);
+    writeFileSync(join(other, '.writer.lock'), String(process.ppid)); // our parent: alive, and not us
+    const bytes = readFileSync(file, 'utf8');
+    const store = fileStore(other);
+    expect(() => store.append(MINE, 3, [])).toThrow(`held by live process ${process.ppid}`);
+    expect(store.read(MINE)).toHaveLength(3);
+    expect(service(other, T0).svc.get(MINE).status).toBe('at_checkpoint');
+    expect(readFileSync(file, 'utf8')).toBe(bytes);
+    expect(store.missionIds()).toEqual([MINE]);
+  });
+
+  it('takes over a stale lock: a dead process, or no pid at all', async () => {
+    for (const holder of [String(await deadPid()), '']) {
+      const dir = tmp();
+      writeFileSync(join(dir, '.writer.lock'), holder);
+      service(dir, T0).svc.commission(request(MINE));
+      expect(readFileSync(join(dir, '.writer.lock'), 'utf8')).toBe(String(process.pid));
+    }
   });
 
   it('throws on corruption that is not a torn final write', () => {

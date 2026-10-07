@@ -2,7 +2,7 @@
 // (mvp-scope.md, NOR-493). Adding a value is a protocol change: bump the
 // schema version and regenerate `schema/`.
 //
-// Hazard codes are v0 content drawn from the Locations Bible (Helios IV).
+// Hazard codes are first-draft content drawn from the Locations Bible (Helios IV).
 // They are placeholders for Aaron to tune; the structure is what matters.
 
 export const INTEL_CLASSES = ['environment', 'fauna_flora', 'locals', 'psychic_void', 'route_access'] as const;

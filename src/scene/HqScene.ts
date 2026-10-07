@@ -23,6 +23,8 @@ export class HqScene extends Phaser.Scene {
   private api!: CapabilityApi;
   private loop!: AgentLoop;
   private busy = false;
+  /** Bumped by reset(); a step that resolves under an older generation belongs to a discarded world. */
+  private generation = 0;
 
   private agent!: Phaser.GameObjects.Container;
   private screen!: Phaser.GameObjects.Rectangle;
@@ -53,13 +55,17 @@ export class HqScene extends Phaser.Scene {
     });
 
     this.reset();
-    this.time.addEvent({ delay: TICK_MS, loop: true, callback: () => void this.tick() });
+    this.time.addEvent({ delay: TICK_MS, loop: true, callback: () => void this.tick().catch((err: unknown) => this.report(err)) });
   }
 
   private reset(): void {
+    // Orphan any step still in flight: its result is dropped and its busy flag no longer gates the new world.
+    this.generation += 1;
+    this.busy = false;
     this.world = new World('bay');
     this.api = new CapabilityApi(this.world);
     this.loop = new AgentLoop(this.api, this.brainFor(this.brainId));
+    this.tweens.killTweensOf(this.agent);
     this.agent.setPosition(WAYPOINT_X.bay, FLOOR_Y - 24);
     this.renderTerminal('idle');
     this.log = [];
@@ -80,13 +86,21 @@ export class HqScene extends Phaser.Scene {
 
   private async tick(): Promise<void> {
     if (this.busy) return;
+    const generation = this.generation;
     this.busy = true;
     try {
       const step = await this.loop.step();
-      this.present(step);
+      // r was pressed while the brain was deciding: the step happened in the old world, so drop it.
+      if (generation === this.generation) this.present(step);
     } finally {
-      this.busy = false;
+      // A stale step must not clear the flag of a step running in the new world.
+      if (generation === this.generation) this.busy = false;
     }
+  }
+
+  private report(err: unknown): void {
+    console.error('tick failed', err);
+    this.pushLog(`TICK FAILED: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   private present(step: StepRecord): void {

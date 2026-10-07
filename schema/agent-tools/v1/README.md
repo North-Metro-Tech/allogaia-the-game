@@ -1,6 +1,6 @@
 # Player agent → VITRUVIUS tool calls, v1
 
-Protocol id: `allogaia.agent-tools/1`. Missions are routes through an authored world (seasonal spec §5, NOR-542). The source of truth is `src/protocol/agentToolsV1.ts`. Run `npm run schema:gen` to regenerate these files.
+Protocol id: `allogaia.agent-tools/1`. Missions are routes through an authored world (seasonal spec §5, NOR-542). The source of truth is `src/protocol/agentTools.ts`. Run `npm run schema:gen` to regenerate these files.
 
 **Changes from v0**
 

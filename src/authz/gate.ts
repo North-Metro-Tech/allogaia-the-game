@@ -6,12 +6,14 @@ import type { ERROR_CODES } from '../protocol/vocab';
 import { authorise, offMissionWindow, phaseWindow, PUBLIC_ERROR, type AuthContext, type DenialReason } from './authorise';
 import { countCall, observationKey, type MissionGrant, type Session } from './session';
 
+/** Same privacy rules as the DM log: no player id, no agent free text. */
 export interface DenialEntry {
   at: number;
   session_id: string;
-  player_id: string;
+  agent_id: string;
   call_id: string | null;
-  tool: string | null;
+  /** A known tool name, or null. */
+  tool: ToolCallT['tool'] | null;
   reason: DenialReason | 'invalid_schema' | `mission_${MissionError['code']}`;
 }
 
@@ -131,9 +133,9 @@ export class Gate {
     this.deps.logDenial({
       at,
       session_id: session.session_id,
-      player_id: session.player_id,
+      agent_id: session.agent_id,
       call_id: callIdOf(raw) === 'call_unknown0' ? null : callIdOf(raw),
-      tool: typeof (raw as { tool?: unknown })?.tool === 'string' ? (raw as { tool: string }).tool.slice(0, 64) : null,
+      tool: knownTool(raw),
       reason,
     });
   }
@@ -149,9 +151,14 @@ function callIdOf(raw: unknown): string {
   return typeof id === 'string' && /^call_[a-z0-9]{8,26}$/.test(id) ? id : 'call_unknown0';
 }
 
-function toolOf(raw: unknown): ToolCallT['tool'] {
+/** A tool name only if it is one we know; never arbitrary agent text. */
+function knownTool(raw: unknown): ToolCallT['tool'] | null {
   const t = (raw as { tool?: unknown })?.tool;
-  return typeof t === 'string' && (TOOL_NAMES as string[]).includes(t) ? (t as ToolCallT['tool']) : 'raise_uncertainty';
+  return typeof t === 'string' && (TOOL_NAMES as string[]).includes(t) ? (t as ToolCallT['tool']) : null;
+}
+
+function toolOf(raw: unknown): ToolCallT['tool'] {
+  return knownTool(raw) ?? 'raise_uncertainty';
 }
 
 /**
@@ -168,6 +175,7 @@ export function commitCounters(call: ToolCallT, grant: MissionGrant, checkpoint:
   switch (call.tool) {
     case 'buy_intel':
       grant.spent += grant.listings.get(call.args.listing_id)!.price;
+      grant.bought.add(call.args.listing_id);
       return;
     case 'set_loadout':
       grant.loadout = call.args.allocation;

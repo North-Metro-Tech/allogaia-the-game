@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -28,6 +28,14 @@ function setup(store = new MemoryEventStore<RouteEventT, NewRouteEvent>(RouteEve
   const stash = new StashService({ store: stashStore, world, now: () => clock.t });
   const svc = new RouteMissionService({ store, world, season, now: () => clock.t, secret: 'test-secret', stash: withStash ? stash : undefined, ...deps });
   return { clock, svc, store, stash, stashStore };
+}
+/** Counts reads per stream, to show which logs a tick touches. */
+class CountingStore extends MemoryEventStore<RouteEventT, NewRouteEvent> {
+  readonly reads = new Map<string, number>();
+  override read(missionId: string): RouteEventT[] {
+    this.reads.set(missionId, (this.reads.get(missionId) ?? 0) + 1);
+    return super.read(missionId);
+  }
 }
 type Arrived = Extract<RouteEventT, { type: 'arrived' }>;
 type Resolved = Extract<RouteEventT, { type: 'mission_resolved' }>;
@@ -241,6 +249,23 @@ describe('kit, counters and the pack', () => {
     expect(credits).toHaveLength(1);
     expect(credits[0]!.items).toEqual(after.svc.get('msn_settle0001').loot);
   });
+
+  it('once a mission is resolved and settled, later ticks never read its log', () => {
+    const store = new CountingStore(RouteEvent);
+    const x = setup(store);
+    x.svc.commission(req('msn_done000001'));
+    drive(x, 'msn_done000001', kind('withdraw'));
+    x.svc.commission(req('msn_live000001', { standing_orders: { rule_id: 'rule_keepgoing1', max_risk: 'high' } }));
+    x.svc.tick(); // settles the first, if resolving it did not already
+    store.reads.clear();
+    for (let i = 0; i < 5; i++) {
+      x.clock.t += H / 2;
+      x.svc.tick();
+    }
+    expect(store.reads.get('msn_done000001')).toBeUndefined();
+    expect(store.reads.get('msn_live000001')).toBeGreaterThan(0); // live missions still advance
+    expect(x.stashStore.read('player_aaron').filter((e) => e.type === 'credited' && e.mission_id === 'msn_done000001')).toHaveLength(1);
+  });
 });
 
 describe('AFK: standing orders and missed check-ins', () => {
@@ -329,6 +354,7 @@ describe('queue and restarts', () => {
     for (const id of ['msn_queued0001', 'msn_queued0002', 'msn_queued0003']) q.enqueue('player_aaron', req(id, { standing_orders: orders }));
 
     expect(new MissionQueue(file).list('player_aaron')).toHaveLength(3); // persisted
+    expect(existsSync(`${file}.tmp`)).toBe(false); // renamed into place, not left beside it
     for (let i = 0; i < 200 && q.list('player_aaron').length; i++) {
       q.pump(x.svc);
       x.clock.t += H / 2;

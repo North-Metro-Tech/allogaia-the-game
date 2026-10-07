@@ -1,8 +1,9 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { nextTimeOfDay, TIMES_OF_DAY, type Season } from '../../content/calendar';
 import type { WorldT } from '../../content/world';
 import { Ids } from '../../protocol/ids';
+import { replaceFile } from '../durable';
 import { MissionError } from '../errors';
 import { commit, seedFor } from '../resolver';
 import type { EventStore } from '../store';
@@ -49,9 +50,11 @@ export interface RouteDeps {
   onError?: (missionId: string, err: unknown) => void;
 }
 
-/** Runs route missions from their event logs; holds no state of its own, so restarts resume from the logs. */
+/** Runs route missions from their event logs; holds no state of its own beyond a cache, so restarts resume from the logs. */
 export class RouteMissionService {
   private readonly cfg: RouteConfig;
+  /** Missions known to be resolved and paid out, which `tick` skips. A cache, never the truth: empty after a restart. */
+  private readonly settled = new Set<string>();
 
   constructor(private readonly deps: RouteDeps) {
     this.cfg = { ...DEFAULT_ROUTE_CONFIG, ...deps.config };
@@ -111,11 +114,13 @@ export class RouteMissionService {
   /**
    * Advances every live mission, and settles any resolved run whose payout has not landed (crash recovery).
    * Missions are isolated: one that fails (a corrupt log, say) never holds up the rest.
+   * Runs this service has seen settled are skipped unread; after a restart, the first tick reads every log once.
    */
   tick(): RouteState[] {
     const live: RouteState[] = [];
     const failed: unknown[] = [];
     for (const id of this.deps.store.missionIds()) {
+      if (this.settled.has(id)) continue;
       try {
         const s = this.get(id);
         if (s.status === 'resolved') this.settle(s);
@@ -142,6 +147,7 @@ export class RouteMissionService {
   /** Loot and unused counters go home whatever the outcome (loot-and-crafting.md §7). Idempotent. */
   private settle(s: RouteState): void {
     this.deps.stash?.settle(s.player_id, s.mission_id, add(s.loot, s.kit));
+    this.settled.add(s.mission_id);
   }
 
   private write(missionId: string, expectedSeq: number, events: NewRouteEvent[]): void {
@@ -153,7 +159,8 @@ export class RouteMissionService {
  * A player's mission queue (AFK model, seasonal spec §5.2): line up days of
  * work and log off. One mission runs at a time; when it resolves, the next
  * is commissioned, departing at its own chosen window. Persisted with an
- * atomic write (temp file then rename), so a crash never leaves half a queue.
+ * atomic, durable write (temp file, fsync, rename, fsync the directory), so
+ * neither a crash nor a power loss leaves half a queue, or an empty one.
  */
 export class MissionQueue {
   private queues: Record<string, MissionRequestT[]> = {};
@@ -204,9 +211,7 @@ export class MissionQueue {
   }
 
   private save(): void {
-    if (!this.file) return;
-    writeFileSync(`${this.file}.tmp`, JSON.stringify(this.queues));
-    renameSync(`${this.file}.tmp`, this.file);
+    if (this.file) replaceFile(this.file, JSON.stringify(this.queues));
   }
 }
 

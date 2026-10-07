@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -87,6 +87,7 @@ describe('stash', () => {
     a.svc.craft(P, PREP, 'rcp_lift_brace', 1);
     const b = setup(new FileEventStore<StashEventT, NewStashEvent>(dir, StashEvent, STASH_KEY));
     expect(b.svc.get(P).items).toEqual(a.svc.get(P).items);
-    expect(b.store.missionIds()).toEqual([P]);
+    expect(existsSync(join(dir, '.writer.lock'))).toBe(true);
+    expect(b.store.missionIds()).toEqual([P]); // the writer's lock is not a stream
   });
 });

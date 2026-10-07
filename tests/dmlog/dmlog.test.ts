@@ -1,18 +1,25 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { LIMITS } from '../../src/authz/authorise';
 import { Gate } from '../../src/authz/gate';
 import { newGrant, type Session } from '../../src/authz/session';
 import { canonical, DmLog, GENESIS, scheduleChainCheck, WITHHELD } from '../../src/dmlog/dmlog';
+import { fsyncDir } from '../../src/mission/durable';
 import { RouteEvent, type NewRouteEvent, type RouteEventT } from '../../src/mission/route/events';
 import { RouteMissionService } from '../../src/mission/route/service';
 import { MemoryEventStore } from '../../src/mission/store';
 import { PROTOCOL, type ToolCallT } from '../../src/protocol/agentTools';
 import { StashEvent, StashService, type NewStashEvent, type StashEventT } from '../../src/stash/stash';
 import { FULL, oracle as routeOracle, season, world as hollow } from '../helpers/world';
+
+// The real thing, unless a test makes it fail.
+vi.mock('../../src/mission/durable', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/mission/durable')>();
+  return { ...actual, fsyncDir: vi.fn(actual.fsyncDir) };
+});
 
 const H = 60 * 60 * 1000;
 const T0 = season.start + 30 * 60 * 1000; // daytime, clear
@@ -199,6 +206,68 @@ describe('tamper evidence', () => {
     w.call('raise_uncertainty', { mission_id: M, reason: 'low_confidence' });
     expect(w.log.all().at(-1)).toMatchObject({ seq: 9, prev_hash: head });
     expect(w.log.check().ok).toBe(true);
+  });
+
+  it('loading and checking leave a torn tail in place; the next record cuts it off first', () => {
+    const file = tmpFile();
+    const head = playOneLeg(file).log.head();
+    appendFileSync(file, '{"seq":9,"at":');
+    const torn = readFileSync(file, 'utf8');
+    const w = world(file, T0 + H);
+    expect(w.log.check()).toEqual({ ok: true, length: 8, head });
+    expect(readFileSync(file, 'utf8')).toBe(torn);
+    w.call('raise_uncertainty', { mission_id: M, reason: 'low_confidence' });
+    expect(w.log.check()).toMatchObject({ ok: true, length: 9 });
+    expect(new DmLog({ file, playerKey: KEY }).all().at(-1)).toMatchObject({ seq: 9, prev_hash: head });
+  });
+});
+
+describe('one writer', () => {
+  const uncertain = { mission_id: M, reason: 'low_confidence' };
+
+  it('two logs on one file cannot fork the chain: once the second has recorded, the first refuses', () => {
+    const file = tmpFile();
+    const first = playOneLeg(file);
+    const second = world(file, T0 + H);
+    second.call('raise_uncertainty', uncertain);
+    expect(() => first.call('raise_uncertainty', uncertain)).toThrow(/another writer/);
+    expect(first.log.all()).toHaveLength(8); // nothing recorded
+    expect(second.log.check()).toMatchObject({ ok: true, length: 9 });
+    expect(new DmLog({ file, playerKey: KEY }).check()).toMatchObject({ ok: true, length: 9, head: second.log.head() });
+  });
+
+  it('a log locked by another live process loads and checks, but will not record', () => {
+    const file = tmpFile();
+    const head = playOneLeg(file).log.head();
+    const other = join(mkdtempSync(join(tmpdir(), 'allogaia-dmlog-')), 'dm.jsonl');
+    copyFileSync(file, other);
+    writeFileSync(`${other}.lock`, String(process.ppid)); // our parent: alive, and not us
+    const w = world(other, T0 + H);
+    expect(w.log.head()).toBe(head);
+    expect(w.log.check()).toMatchObject({ ok: true, length: 8 });
+    expect(() => w.call('raise_uncertainty', uncertain)).toThrow(`held by live process ${process.ppid}`);
+    expect(readFileSync(other, 'utf8')).toBe(readFileSync(file, 'utf8'));
+  });
+});
+
+describe('a failed write', () => {
+  it('a directory fsync that fails on the first record writes nothing, so the retry does not fork the chain', () => {
+    const file = tmpFile();
+    const w = world(file);
+    const lore = { topic_id: 'lore_valcorecourt' };
+    vi.mocked(fsyncDir).mockClear().mockImplementationOnce(() => {
+      throw Object.assign(new Error('EMFILE: too many open files'), { code: 'EMFILE' });
+    });
+    expect(() => w.call('query_public_lore', lore)).toThrow(/EMFILE/);
+    expect(w.log.all()).toEqual([]);
+    expect(readFileSync(file, 'utf8')).toBe('');
+    w.call('query_public_lore', lore);
+    w.call('query_public_lore', lore);
+    // Tried again while the file was still empty; not once it held a line.
+    expect(vi.mocked(fsyncDir).mock.calls).toEqual([[dirname(file)], [dirname(file)]]);
+    expect(w.log.all()).toMatchObject([{ seq: 1, prev_hash: GENESIS }, { seq: 2 }]);
+    expect(w.log.check()).toMatchObject({ ok: true, length: 2 });
+    expect(new DmLog({ file, playerKey: KEY }).head()).toBe(w.log.head());
   });
 });
 

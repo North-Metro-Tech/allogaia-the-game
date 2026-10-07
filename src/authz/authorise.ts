@@ -36,6 +36,7 @@ export const DENIAL_REASONS = [
   'rate_limited',
   'over_spend_cap',
   'price_above_max',
+  'already_bought',
   'loadout_over_budget',
   'loadout_already_set',
   'craft_cap',
@@ -65,6 +66,7 @@ export const PUBLIC_ERROR: Record<DenialReason, ErrorCode> = {
   rate_limited: 'rate_limited',
   over_spend_cap: 'spend_cap_exceeded',
   price_above_max: 'listing_unavailable',
+  already_bought: 'listing_unavailable',
   loadout_over_budget: 'loadout_budget_exceeded',
   loadout_already_set: 'wrong_phase',
   craft_cap: 'craft_limit_reached',
@@ -168,6 +170,8 @@ function check(call: ToolCallT, grant: MissionGrant, m: RouteState | null, now: 
     case 'buy_intel': {
       const listing = grant.listings.get(call.args.listing_id);
       if (!listing) return deny('unknown_listing');
+      // One listing cannot be bought twice to burn the spend cap.
+      if (grant.bought.has(call.args.listing_id)) return deny('already_bought');
       if (listing.price > call.args.max_price) return deny('price_above_max');
       // Above the delegated cap is reserved authority: the player must approve it.
       if (grant.spent + listing.price > grant.briefing.spend_cap) return deny('over_spend_cap');
