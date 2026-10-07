@@ -20,6 +20,8 @@ export interface MissionGrant {
   briefing: { loadout_budget: number; spend_cap: number };
   /** Listings shown to this agent by list_intel, with the price shown. */
   listings: Map<string, { price: number }>;
+  /** Listing ids this mission has bought. Each sells to it once. */
+  bought: Set<string>;
   /** Branch ids `look` offered at a checkpoint. */
   branches: Set<string>;
   /**
@@ -59,6 +61,7 @@ export function newGrant(briefing: MissionGrant['briefing']): MissionGrant {
   return {
     briefing,
     listings: new Map(),
+    bought: new Set(),
     branches: new Set(),
     observed: new Set(),
     approvals: new Map(),
