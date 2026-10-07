@@ -90,10 +90,12 @@ describe('pre-departure: spend, loadout, crafting and the pack', () => {
   it('a listing sells to a mission once, so it cannot burn the spend cap', () => {
     const { call, me, denials } = setup();
     call('list_intel', { mission_id: MINE });
-    expect(err(call('buy_intel', { mission_id: MINE, listing_id: 'lst_cheap0001', max_price: 20 }))).toBe('ok');
-    expect(err(call('buy_intel', { mission_id: MINE, listing_id: 'lst_cheap0001', max_price: 20 }))).toBe('listing_unavailable');
-    expect(denials.at(-1)!.reason).toBe('already_bought');
-    expect(me.missions.get(MINE)!.spent).toBe(20);
+    expect(err(call('buy_intel', { mission_id: MINE, listing_id: 'lst_pricey001', max_price: 90 }))).toBe('ok');
+    expect(err(call('buy_intel', { mission_id: MINE, listing_id: 'lst_pricey001', max_price: 90 }))).toBe('listing_unavailable');
+    expect(denials.at(-1)!.reason).toBe('already_bought'); // before the spend cap: owned, so there is no approval to ask the player for
+    expect(err(call('buy_intel', { mission_id: MINE, listing_id: 'lst_pricey001', max_price: 10 }))).toBe('listing_unavailable');
+    expect(denials.at(-1)!.reason).toBe('already_bought'); // and before the price
+    expect(me.missions.get(MINE)!.spent).toBe(90);
   });
 
   it('what was bought survives a restart: the grant rebuilt from the DM log still refuses it', () => {
@@ -278,6 +280,7 @@ describe('no leakage', () => {
     gate.handle({ protocol: PROTOCOL, call_id: 'call_prose0001', tool: prose, args: {} }, me, exec);
     call('raise_uncertainty', { mission_id: THEIRS, reason: 'low_confidence' });
     expect(denials[0]).toMatchObject({ reason: 'invalid_schema', tool: null, agent_id: 'agt_jacecalder' });
+    expect(denials[1]).toMatchObject({ reason: 'foreign_mission', tool: 'raise_uncertainty' }); // a known tool is still named
     expect(denials).toHaveLength(2);
     for (const d of denials) {
       expect(d).not.toHaveProperty('player_id');

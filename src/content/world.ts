@@ -65,7 +65,7 @@ export const LocationNode = z.strictObject({
 
 export const RouteEdge = z.strictObject({ from: NodeId, to: NodeId, travel_hours: z.number().positive().max(24) });
 
-/** Most exits a node may have: look shows at most 12 branches and the engine always adds withdraw. */
+/** Most exits a node may have: look's branches are its exits plus the withdraw the engine always adds, capped at MAX_EXITS + 1. */
 export const MAX_EXITS = 11;
 
 /** Regional, stackable, no rarity tier: rarity is weight, conditions and place (loot-and-crafting.md §2). */
