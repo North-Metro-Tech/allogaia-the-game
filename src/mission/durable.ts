@@ -101,11 +101,7 @@ export function acquireWriterLock(lockPath: string): void {
     if (pid === process.pid) break; // ours: another instance here, or an earlier run that had our pid
     if (pid !== null && alive(pid)) throw new Error(`${lock} is held by live process ${pid}: only one process may write here`);
     if (attempt > 0) throw new Error(`${lock} is stale but could not be taken over`);
-    try {
-      unlinkSync(lock);
-    } catch (err) {
-      if (code(err) !== 'ENOENT') throw err;
-    }
+    unlinkIfThere(lock);
   }
   held.add(lock);
   if (!hooked) {
@@ -122,24 +118,36 @@ export function acquireWriterLock(lockPath: string): void {
  */
 function publish(lock: string): boolean {
   const tmp = `${lock}.${process.pid}`;
+  // A leftover from a crash under this pid may still be linked to the live lock: writing through it would empty that.
+  unlinkIfThere(tmp);
   try {
-    const fd = openSync(tmp, 'w');
+    const fd = openSync(tmp, 'wx');
     try {
       writeFileSync(fd, String(process.pid));
       fsyncSync(fd);
     } finally {
       closeSync(fd);
     }
-    linkSync(tmp, lock);
+    try {
+      linkSync(tmp, lock);
+    } catch (err) {
+      if (code(err) === 'EEXIST') return false; // a lock is already there
+      throw err;
+    }
     return true;
-  } catch (err) {
-    if (code(err) === 'EEXIST') return false;
-    throw err;
   } finally {
     try {
       unlinkSync(tmp);
     } catch {
-      // Harmless if left: only a later publish under this pid would use the name, and it overwrites the file.
+      // Harmless if left: only a later publish under this pid would use the name, and it removes the file first.
     }
+  }
+}
+
+function unlinkIfThere(file: string): void {
+  try {
+    unlinkSync(file);
+  } catch (err) {
+    if (code(err) !== 'ENOENT') throw err;
   }
 }

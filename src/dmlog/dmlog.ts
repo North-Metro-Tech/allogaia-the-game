@@ -185,22 +185,27 @@ export class DmLog {
     if (this.torn > 0) this.cutTorn(file);
     const fd = openSync(file, 'a');
     let writing = false;
+    let failure: { err: unknown } | null = null;
     try {
-      try {
-        const size = fstatSync(fd).size;
-        if (size !== this.bytes) throw new Error(`DM response log ${file} is ${size} bytes, expected ${this.bytes}: another writer has used it, so nothing was written`);
-        // The file's first line: its directory entry must survive a power loss too. Synced before the
-        // write, so if that fails nothing is written and the next record, still on an empty file, tries again.
-        if (this.bytes === 0) fsyncDir(dirname(file));
-        writing = true;
-        writeFileSync(fd, line); // all of it or a throw: a short write must not pass for a whole line
-        fsyncSync(fd);
-      } finally {
-        closeSync(fd);
-      }
+      const size = fstatSync(fd).size;
+      if (size !== this.bytes) throw new Error(`DM response log ${file} is ${size} bytes, expected ${this.bytes}: another writer has used it, so nothing was written`);
+      // The file's first line: its directory entry must survive a power loss too. Synced before the
+      // write, so if that fails nothing is written and the next record, still on an empty file, tries again.
+      if (this.bytes === 0) fsyncDir(dirname(file));
+      writing = true;
+      writeFileSync(fd, line); // all of it or a throw: a short write must not pass for a whole line
+      fsyncSync(fd);
     } catch (err) {
-      if (writing) this.failedWrite(file, err);
-      throw err;
+      failure = { err };
+    }
+    try {
+      closeSync(fd);
+    } catch (err) {
+      failure ??= { err }; // a failed close must not hide the error before it
+    }
+    if (failure) {
+      if (writing) this.failedWrite(file, failure.err);
+      throw failure.err;
     }
   }
 
@@ -211,7 +216,14 @@ export class DmLog {
    * since, and is left in place for `append` to refuse.
    */
   private cutTorn(file: string): void {
-    const fd = openSync(file, 'r+');
+    let fd: number;
+    try {
+      fd = openSync(file, 'r+');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      this.torn = 0; // gone, tail and all: `append` recreates the file and its size check decides
+      return;
+    }
     try {
       const size = fstatSync(fd).size;
       if (size === this.bytes + this.torn && stillTorn(fd, this.bytes, this.torn)) ftruncateSync(fd, this.bytes);

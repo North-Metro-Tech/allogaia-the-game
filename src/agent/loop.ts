@@ -21,7 +21,7 @@ export class AgentLoop {
     private readonly timeoutMs = 10_000,
   ) {}
 
-  /** `signal` lets the caller give up on the step (a reset): the brain is aborted as on a timeout and the step records a brain error. */
+  /** `signal` lets the caller give up on the step: the brain is aborted as on a timeout and the step records a brain error. */
   async step(signal?: AbortSignal): Promise<StepRecord> {
     const perception = this.api.perceive();
     const started = performance.now();
@@ -47,7 +47,8 @@ export class AgentLoop {
     try {
       decision = await Promise.race([this.brain.decide(perception, controller.signal), timeout, aborted]);
       // Once the caller has given up nothing reaches the world, not even a decision that beat the abort.
-      event = signal?.aborted ? this.api.fail('brain-error') : decision === TIMEOUT ? this.api.fail('brain-timeout') : this.api.act(decision);
+      if (signal?.aborted) decision = ABORTED;
+      event = decision === ABORTED ? this.api.fail('brain-error') : decision === TIMEOUT ? this.api.fail('brain-timeout') : this.api.act(decision);
     } catch (err) {
       decision = err instanceof Error ? err.message : String(err);
       event = this.api.fail('brain-error');

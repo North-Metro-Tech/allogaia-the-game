@@ -96,7 +96,7 @@ describe('FileEventStore', () => {
       writeFileSync(join(dir, '.writer.lock'), holder);
       service(dir, T0).svc.commission(request(MINE));
       expect(readFileSync(join(dir, '.writer.lock'), 'utf8')).toBe(String(process.pid));
-      expect(readdirSync(dir).sort()).toEqual(['.writer.lock', `${MINE}.jsonl`]); // published through a temp file, since removed
+      expect(readdirSync(dir).sort()).toEqual(['.writer.lock', `${MINE}.jsonl`]); // no temp file left behind
     }
   });
 

@@ -82,7 +82,9 @@ describe('AgentLoop', () => {
       },
     };
     const { world, api, loop } = setup(eager);
-    expect((await loop.step(AbortSignal.abort())).event).toEqual({ type: 'rejected', reason: 'brain-error' });
+    const step = await loop.step(AbortSignal.abort());
+    expect(step.event).toEqual({ type: 'rejected', reason: 'brain-error' });
+    expect(typeof step.decision).toBe('symbol'); // the abort, not the answer that beat it
     expect(seen?.aborted).toBe(true);
     expect(api.perceive().agent.actionsLeft).toBe(50);
     expect(world.agentAt).toBe('bay');

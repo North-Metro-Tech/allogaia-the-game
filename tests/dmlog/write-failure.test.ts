@@ -1,4 +1,4 @@
-import { fsyncSync, mkdtempSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, fsyncSync, mkdtempSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -7,11 +7,11 @@ import type { Session } from '../../src/authz/session';
 import { DmLog } from '../../src/dmlog/dmlog';
 import { PROTOCOL, type ToolCallT } from '../../src/protocol/agentTools';
 
-// The real thing, unless a test makes a write or an fsync fail; and as on Windows, a handle opened to append cannot truncate.
+// The real thing, unless a test makes a write, an fsync or a close fail; and as on Windows, a handle opened to append cannot truncate.
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
   const { appendCannotTruncate } = await import('../helpers/fs');
-  return { ...appendCannotTruncate(actual), writeFileSync: vi.fn(actual.writeFileSync), fsyncSync: vi.fn(actual.fsyncSync) };
+  return { ...appendCannotTruncate(actual), writeFileSync: vi.fn(actual.writeFileSync), fsyncSync: vi.fn(actual.fsyncSync), closeSync: vi.fn(actual.closeSync) };
 });
 
 const KEY = 'player-pseudonym-key';
@@ -72,5 +72,21 @@ describe('a write that fails', () => {
     expect(reloaded.all()).toHaveLength(2);
     reloaded.record(lore());
     expect(reloaded.check()).toMatchObject({ ok: true, length: 3 });
+  });
+
+  it('reports the first failure, not a close that fails after it', () => {
+    const file = tmpFile();
+    const log = new DmLog({ file, playerKey: KEY });
+    log.record(lore());
+    const close = vi.mocked(closeSync).getMockImplementation()!;
+    vi.mocked(fsyncSync).mockImplementationOnce(() => {
+      throw fail('EIO', 'i/o error, fsync');
+    });
+    vi.mocked(closeSync).mockImplementationOnce((fd) => {
+      close(fd);
+      throw fail('EBADF', 'bad file descriptor, close');
+    });
+    expect(() => log.record(lore())).toThrow(/EIO/);
+    expect(() => log.record(lore())).toThrow(/earlier write failed \(EIO/);
   });
 });

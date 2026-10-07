@@ -12,8 +12,9 @@ An append-only, hash-chained record of every answer VITRUVIUS gives a player age
 
 * Each entry carries `prev_hash` and its own `hash`: sha256 over canonical JSON with sorted keys. Editing, removing or reordering any entry breaks the chain from that point.
 * `check()` re-reads the file, verifies the chain, and checks the file still holds exactly what this process wrote (a chain cut short still verifies on its own). It reports problems and never throws. `scheduleChainCheck` runs it on an interval. The log refuses to load if verification fails.
-* A torn final line from a crash was never acknowledged, so it is not an entry: loading ignores it without writing, and the next `record` cuts it off.
-* **One writer.** `record` takes a writer lock (`<file>.lock`) for this process, and refuses to write if the file holds anything other than what this instance loaded or wrote, so two writers can never fork the chain. Reading, loading and `check()` need no lock. The lock is pid-based, so it holds on one host only: containers or hosts sharing a volume must not run two writers.
+* A torn final line from a crash was never acknowledged, so it is not an entry: loading ignores it without writing, and the next `record` cuts it off. `check()` accepts a partial final line only if it is that torn write.
+* A write that fails partway leaves a torn tail, which the next `record` cuts off. One that fails after a whole line may have landed (its fsync or close failed) stops the log recording, with an error saying so, until it is reloaded: it cannot tell whether that entry is durable.
+* **One writer.** `record` takes a writer lock (`<file>.lock`) for this process, and refuses to write if the file holds anything other than what this instance loaded or wrote, so two writers can never fork the chain. Reading, loading and `check()` need no lock. The lock is pid-based and published with a hard link, so it holds on one host, in one pid namespace, on a filesystem with hard links: containers or hosts sharing a volume must not run two writers.
 * **Limit:** whoever controls the file can rewrite the whole chain consistently. To make that detectable, publish `head()` somewhere outside our control on a schedule. Candidates are the Chronicle and later an on-chain anchor. This is not done yet.
 
 ## Privacy and retention
