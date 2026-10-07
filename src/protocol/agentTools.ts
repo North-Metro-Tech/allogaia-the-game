@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { TIMES_OF_DAY, WEATHER } from '../content/calendar';
-import { MaterialId, NodeId, RecipeId } from '../content/world';
+import { MaterialId, MAX_EXITS, NodeId, RecipeId } from '../content/world';
 import { BRANCH_KINDS, BranchId, RISK } from '../mission/route/events';
 import { Ids } from './ids';
 import {
@@ -170,7 +170,7 @@ export const Tools = {
       branches: z
         .array(z.strictObject({ branch_id: BranchId, kind: z.enum(BRANCH_KINDS), to: NodeId.nullable(), risk: z.enum(RISK), travel_hours: z.number().min(0).max(24) }))
         .min(1)
-        .max(12),
+        .max(MAX_EXITS + 1),
     }),
   },
 

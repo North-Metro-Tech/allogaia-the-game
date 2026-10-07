@@ -65,6 +65,9 @@ export const LocationNode = z.strictObject({
 
 export const RouteEdge = z.strictObject({ from: NodeId, to: NodeId, travel_hours: z.number().positive().max(24) });
 
+/** Most exits a node may have: look shows at most 12 branches and the engine always adds withdraw. */
+export const MAX_EXITS = 11;
+
 /** Regional, stackable, no rarity tier: rarity is weight, conditions and place (loot-and-crafting.md §2). */
 export const Material = z.strictObject({ id: MaterialId, name: z.string().min(1).max(80), region: z.string().min(1).max(80) });
 
@@ -119,15 +122,25 @@ export function loadWorld(raw: unknown): { ok: true; world: WorldT } | { ok: fal
   const errors: string[] = [];
   const nodes = new Set(w.nodes.map((n) => n.id));
   const materials = new Set(w.materials.map((m) => m.id));
-  const dup = (ids: string[], what: string) => ids.filter((x, i) => ids.indexOf(x) !== i).forEach((x) => errors.push(`duplicate ${what} ${x}`));
+  const repeats = (ids: string[]) => [...new Set(ids.filter((x, i) => ids.indexOf(x) !== i))];
+  const dup = (ids: string[], what: string) => repeats(ids).forEach((x) => errors.push(`duplicate ${what} ${x}`));
   dup(w.nodes.map((n) => n.id), 'node');
   dup(w.materials.map((m) => m.id), 'material');
   dup(w.recipes.map((r) => r.id), 'recipe');
+  dup(w.missions.map((m) => m.id), 'mission');
+  // Routes are two-way, so a->b and b->a are one edge authored twice.
+  dup(w.edges.map((e) => [e.from, e.to].sort().join('<->')), 'edge');
   const material = (where: string, m: string) => void (materials.has(m) || errors.push(`${where}: unknown material ${m}`));
   const range = (where: string, x: { min: number; max: number }) => void (x.min <= x.max || errors.push(`${where}: min above max`));
 
-  for (const e of w.edges) for (const end of [e.from, e.to]) if (!nodes.has(end)) errors.push(`edge ${e.from}->${e.to}: unknown node ${end}`);
+  for (const e of w.edges) {
+    for (const end of [e.from, e.to]) if (!nodes.has(end)) errors.push(`edge ${e.from}->${e.to}: unknown node ${end}`);
+    if (e.from === e.to) errors.push(`edge ${e.from}->${e.to}: joins a node to itself`);
+  }
   for (const n of w.nodes) {
+    const exits = neighbours(w, n.id).length;
+    if (exits > MAX_EXITS) errors.push(`${n.id}: ${exits} exits, look shows at most ${MAX_EXITS}`);
+    for (const x of repeats(n.encounters.map((e) => e.id))) errors.push(`${n.id}: duplicate encounter ${x}`);
     for (const l of n.loot) {
       material(`${n.id} loot`, l.material);
       range(`${n.id} loot ${l.material}`, l);
@@ -142,6 +155,7 @@ export function loadWorld(raw: unknown): { ok: true; world: WorldT } | { ok: fal
   for (const m of w.missions) {
     for (const n of m.route) if (!nodes.has(n)) errors.push(`${m.id}: unknown route node ${n}`);
     if (m.route.at(-1) !== m.objective) errors.push(`${m.id}: route must end at the objective`);
+    for (const n of repeats(m.route)) errors.push(`${m.id}: route visits ${n} more than once`);
     for (let i = 1; i < m.route.length; i++) {
       if (!edgeBetween(w, m.route[i - 1]!, m.route[i]!)) errors.push(`${m.id}: no edge ${m.route[i - 1]} -> ${m.route[i]}`);
     }
