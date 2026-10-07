@@ -5,14 +5,15 @@ An append-only, hash-chained record of every answer VITRUVIUS gives a player age
 ## Used for
 
 * **Evidence.** `received(agent, mission, fact)` answers "did agent X receive fact F on mission M?" with the entries that delivered it. A fact can be pinned to a node, time of day and weather: each entry records the `context` (where the run was, under which conditions) when it was answered at a checkpoint. Forgery checks (NOR-518) and seller slashing (NOR-507) are built on this. Only oracle-attested observations count. Intel bought from another player is testimony, not oracle fact.
-* **Caps that survive restarts.** `rebuildGrant` counts every logged call against the per-phase rate limit, and replays successful ones to restore spend, queries per checkpoint, crafts, spent approvals, issued listings and branches, and observed hazards with their node and conditions (NOR-498). Spent approvals are rebuilt on their own, so the player's approvals can be loaded back before or after.
+* **Caps that survive restarts.** `rebuildGrant` counts every logged call against the per-phase rate limit, and replays successful ones to restore spend, queries per checkpoint, crafts, spent approvals, bought and issued listings, issued branches, and observed hazards with their node and conditions (NOR-498). Spent approvals are rebuilt on their own, so the player's approvals can be loaded back before or after.
 * **Withheld answers.** If the oracle acts but its result breaks the contract, nothing is sent to the agent. The call is still logged, with `error: oracle_result_withheld`, and its counters still count, because the action happened.
 
 ## Integrity
 
 * Each entry carries `prev_hash` and its own `hash`: sha256 over canonical JSON with sorted keys. Editing, removing or reordering any entry breaks the chain from that point.
 * `check()` re-reads the file, verifies the chain, and checks the file still holds exactly what this process wrote (a chain cut short still verifies on its own). It reports problems and never throws. `scheduleChainCheck` runs it on an interval. The log refuses to load if verification fails.
-* A torn final line from a crash was never acknowledged, so it is dropped on load.
+* A torn final line from a crash was never acknowledged, so it is not an entry: loading ignores it without writing, and the next `record` cuts it off.
+* **One writer.** `record` takes a writer lock (`<file>.lock`) for this process, and refuses to write if the file holds anything other than what this instance loaded or wrote, so two writers can never fork the chain. Reading, loading and `check()` need no lock. The lock is pid-based, so it holds on one host only: containers or hosts sharing a volume must not run two writers.
 * **Limit:** whoever controls the file can rewrite the whole chain consistently. To make that detectable, publish `head()` somewhere outside our control on a schedule. Candidates are the Chronicle and later an on-chain anchor. This is not done yet.
 
 ## Privacy and retention
