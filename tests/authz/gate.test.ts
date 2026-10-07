@@ -23,8 +23,8 @@ function setup() {
     now,
     logDenial: (e) => denials.push(e),
   });
-  const me: Session = { session_id: 'ses_jace', player_id: PLAYER, agent_id: 'agt_jacecalder', clearance: 1, missions: new Map([[MINE, newGrant({ loadout_budget: 10, spend_cap: 100 })]]) };
-  const other: Session = { session_id: 'ses_other', player_id: 'player_other', agent_id: 'agt_othersagt', clearance: 1, missions: new Map([[THEIRS, newGrant({ loadout_budget: 10, spend_cap: 100 })]]) };
+  const me: Session = { session_id: 'ses_jace', player_id: PLAYER, agent_id: 'agt_jacecalder', clearance: 1, missions: new Map([[MINE, newGrant({ loadout_budget: 10, spend_cap: 100 })]]), calls: new Map() };
+  const other: Session = { session_id: 'ses_other', player_id: 'player_other', agent_id: 'agt_othersagt', clearance: 1, missions: new Map([[THEIRS, newGrant({ loadout_budget: 10, spend_cap: 100 })]]), calls: new Map() };
   const exec = oracle(svc, stash, now);
   let n = 0;
   const call = (tool: string, args: Record<string, unknown>, who: Session = me) =>
@@ -32,7 +32,7 @@ function setup() {
   const commission = (id = MINE, over: Partial<MissionRequestT> = {}) =>
     svc.commission({ mission_id: id, mission_def_id: 'mdef_explore_shaft_seven', season_id: 'ssn_s01hollow', player_id: PLAYER, stake: 50, loadout: FULL, depart: 'now', standing_orders: null, ...over });
   const approve = (id: string, branch_id: string, expires = clock.t + 60 * 60 * 1000) =>
-    me.missions.get(MINE)!.approvals.set(id, { branch_id, expires_at: expires, used: false });
+    me.missions.get(MINE)!.approvals.set(id, { branch_id, expires_at: expires });
   /** look, then the id of the first branch of `kind` it offered. */
   const branch = (kind: string) => {
     const r = call('look', { mission_id: MINE }) as { ok: boolean; result: { branches: { branch_id: string; kind: string }[] } };
@@ -152,6 +152,25 @@ describe('rate limits', () => {
     expect(results.at(-1)).toBe('rate_limited');
     expect(denials.every((d) => d.reason === 'rate_limited')).toBe(true);
   });
+
+  it('refusals count too, so a refused call cannot be spammed', () => {
+    const { call, commission } = setup();
+    commission();
+    const results = Array.from({ length: 45 }, () => err(call('list_intel', { mission_id: MINE }))); // prep is over
+    expect(results.filter((r) => r === 'wrong_phase')).toHaveLength(40);
+    expect(results.at(-1)).toBe('rate_limited');
+  });
+
+  it('lore and probes at ids the session does not own share an hourly cap', () => {
+    const { call, clock } = setup();
+    const lore = () => err(call('query_public_lore', { topic_id: 'lore_publicrec1' }));
+    for (let i = 0; i < 59; i++) expect(lore()).toBe('ok');
+    expect(err(call('raise_uncertainty', { mission_id: THEIRS, reason: 'low_confidence' }))).toBe('unknown_id'); // the 60th
+    expect(lore()).toBe('rate_limited');
+    expect(err(call('raise_uncertainty', { mission_id: THEIRS, reason: 'low_confidence' }))).toBe('rate_limited');
+    clock.t += 60 * 60 * 1000;
+    expect(lore()).toBe('ok');
+  });
 });
 
 describe('branches: the agent cannot mint authority', () => {
@@ -168,13 +187,13 @@ describe('branches: the agent cannot mint authority', () => {
     approve('apr_old00001', go, clock.t - 1);
     expect(choose('apr_old00001')).toBe('approval_required');
     approve('apr_used0001', go);
-    me.missions.get(MINE)!.approvals.get('apr_used0001')!.used = true;
+    me.missions.get(MINE)!.usedApprovals.add('apr_used0001');
     expect(choose('apr_used0001')).toBe('approval_required');
     expect(denials.at(-1)!.reason).toBe('approval_used');
     approve('apr_good0001', go);
     expect(choose('apr_good0001')).toBe('ok');
     expect(svc.get(MINE).status).toBe('travelling');
-    expect(me.missions.get(MINE)!.approvals.get('apr_good0001')!.used).toBe(true);
+    expect(me.missions.get(MINE)!.usedApprovals.has('apr_good0001')).toBe(true);
   });
 });
 

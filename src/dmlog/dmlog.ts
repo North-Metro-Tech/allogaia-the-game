@@ -3,8 +3,8 @@ import { closeSync, existsSync, fsyncSync, openSync, readFileSync, truncateSync,
 import { z } from 'zod';
 import { TIMES_OF_DAY, WEATHER } from '../content/calendar';
 import { NodeId } from '../content/world';
-import { applySuccess, type DmRecord } from '../authz/gate';
-import type { MissionGrant } from '../authz/session';
+import { applySuccess, commitCounters, type DmRecord } from '../authz/gate';
+import { countCall, type MissionGrant } from '../authz/session';
 import { ToolCall } from '../protocol/agentTools';
 
 /**
@@ -30,6 +30,8 @@ import { ToolCall } from '../protocol/agentTools';
  */
 
 export const GENESIS = '0'.repeat(64);
+/** `error` on an entry where the oracle acted but its result broke the contract, so the agent was sent nothing. */
+export const WITHHELD = 'oracle_result_withheld';
 const hex64 = z.string().regex(/^[0-9a-f]{64}$/);
 
 export const DmEntry = z.strictObject({
@@ -142,9 +144,9 @@ export class DmLog {
       checkpoint: e.checkpoint,
       context: e.context,
       call: e.call,
-      ok: e.response.ok,
-      error: e.response.ok ? null : e.response.error,
-      result: e.response.ok ? redact(e.response.result) : null,
+      ok: e.response?.ok ?? false,
+      error: e.response === null ? WITHHELD : e.response.ok ? null : e.response.error,
+      result: e.response?.ok ? redact(e.response.result) : null,
       request_hash: sha256(canonical(e.call)),
       response_hash: sha256(canonical(e.response)),
       prev_hash: this.head(),
@@ -163,10 +165,31 @@ export class DmLog {
     return entry;
   }
 
-  /** Re-reads the file and verifies the whole chain. The scheduled check (pairs with NOR-315). */
+  /**
+   * Re-reads the file and verifies the whole chain, and that the file still
+   * holds exactly what this process wrote (a cut or extended chain can verify
+   * on its own). Reports problems; never throws. The scheduled check (pairs with NOR-315).
+   */
   check(): Verification {
-    const entries = this.opts.file ? this.parse(readFileSync(this.opts.file, 'utf8')) : this.entries;
-    return verify(entries);
+    if (!this.opts.file) return verify(this.entries);
+    let lines: string[];
+    try {
+      lines = readFileSync(this.opts.file, 'utf8').split('\n').filter((l) => l.length > 0);
+    } catch (err) {
+      return { ok: false, broken_at: 0, reason: `log unreadable: ${(err as Error).message}` };
+    }
+    const entries: DmEntryT[] = [];
+    for (const [i, line] of lines.entries()) {
+      const e = parseLine(line);
+      if (!e) return { ok: false, broken_at: i + 1, reason: 'not a valid log entry' };
+      entries.push(e);
+    }
+    const v = verify(entries);
+    if (!v.ok) return v;
+    for (let i = 0; i < Math.max(entries.length, this.entries.length); i++) {
+      if (entries[i]?.hash !== this.entries[i]?.hash) return { ok: false, broken_at: i + 1, reason: 'file differs from the entries written' };
+    }
+    return v;
   }
 
   /**
@@ -195,12 +218,17 @@ export class DmLog {
 
   /**
    * Rebuilds a mission grant's counters and issued ids from the log, so a
-   * restarted server enforces the same caps. Approvals themselves are issued
-   * by the player and passed in; the log marks which were spent.
+   * restarted server enforces the same caps. Every logged call counts against
+   * the rate limit; successful ones also restore spend, crafts, issued ids and
+   * spent approvals. Approvals themselves are issued by the player and can be
+   * loaded back before or after this.
    */
   rebuildGrant(sessionId: string, missionId: string, fresh: MissionGrant): MissionGrant {
     for (const e of this.entries) {
-      if (e.ok && e.session_id === sessionId && e.mission_id === missionId) applySuccess(e.call, e.result, fresh, e.phase, e.checkpoint, e.context);
+      if (e.session_id !== sessionId || e.mission_id !== missionId) continue;
+      countCall(fresh.calls, e.phase);
+      if (e.ok) applySuccess(e.call, e.result, fresh, e.checkpoint, e.context);
+      else if (e.error === WITHHELD) commitCounters(e.call, fresh, e.checkpoint);
     }
     return fresh;
   }
@@ -224,6 +252,14 @@ export class DmLog {
       .split('\n')
       .filter((l) => l.length > 0)
       .map((l) => DmEntry.parse(JSON.parse(l)));
+  }
+}
+
+function parseLine(line: string): DmEntryT | null {
+  try {
+    return DmEntry.parse(JSON.parse(line));
+  } catch {
+    return null;
   }
 }
 

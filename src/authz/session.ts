@@ -5,14 +5,14 @@
  * gave. An id the session never issued is denied, whoever it belongs to.
  *
  * Held in memory, and rebuilt from the DM response log on restart
- * (`DmLog.rebuildGrant`, NOR-499), so a restart cannot reset a cap.
+ * (`DmLog.rebuildGrant`, NOR-499), so a restart cannot reset a cap. The
+ * off-mission rate limit (`Session.calls`) is hourly and is not rebuilt.
  */
 
 /** A player's single-use approval for one branch, given in the player UI (or over Telegram, NOR-545). */
 export interface Approval {
   branch_id: string;
   expires_at: number;
-  used: boolean;
 }
 
 export interface MissionGrant {
@@ -29,6 +29,8 @@ export interface MissionGrant {
   observed: Set<string>;
   /** Player approvals for branches. Single use. */
   approvals: Map<string, Approval>;
+  /** Approval ids already spent. Kept apart from `approvals` so the log can mark them before the player's approvals are loaded back. */
+  usedApprovals: Set<string>;
   spent: number;
   /** The committed loadout (sizes the pack). Null until set_loadout succeeds. */
   loadout: Record<string, number> | null;
@@ -37,7 +39,7 @@ export interface MissionGrant {
   drafted: boolean;
   /** query_environment calls per checkpoint. */
   queries: Map<number, number>;
-  /** All calls per phase window, for rate limiting. */
+  /** Every answered call per phase window, refusals included, for rate limiting. */
   calls: Map<string, number>;
 }
 
@@ -49,6 +51,8 @@ export interface Session {
   /** Public-lore clearance. Topics above it are denied. */
   clearance: number;
   missions: Map<string, MissionGrant>;
+  /** Calls that touch none of this session's missions (lore, probes at other ids), per hourly window. */
+  calls: Map<string, number>;
 }
 
 export function newGrant(briefing: MissionGrant['briefing']): MissionGrant {
@@ -58,6 +62,7 @@ export function newGrant(briefing: MissionGrant['briefing']): MissionGrant {
     branches: new Set(),
     observed: new Set(),
     approvals: new Map(),
+    usedApprovals: new Set(),
     spent: 0,
     loadout: null,
     crafts: 0,
@@ -65,6 +70,10 @@ export function newGrant(briefing: MissionGrant['briefing']): MissionGrant {
     queries: new Map(),
     calls: new Map(),
   };
+}
+
+export function countCall(calls: Map<string, number>, window: string): void {
+  calls.set(window, (calls.get(window) ?? 0) + 1);
 }
 
 /** The key a listed claim must match: where, when, and what. */

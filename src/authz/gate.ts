@@ -3,8 +3,8 @@ import { MissionError } from '../mission/errors';
 import type { RouteState } from '../mission/route/machine';
 import { parseToolCall, PROTOCOL, ToolResult, TOOL_NAMES, type ToolCallT, type ToolResultT } from '../protocol/agentTools';
 import type { ERROR_CODES } from '../protocol/vocab';
-import { authorise, phaseWindow, PUBLIC_ERROR, type AuthContext, type DenialReason } from './authorise';
-import { observationKey, type MissionGrant, type Session } from './session';
+import { authorise, offMissionWindow, phaseWindow, PUBLIC_ERROR, type AuthContext, type DenialReason } from './authorise';
+import { countCall, observationKey, type MissionGrant, type Session } from './session';
 
 export interface DenialEntry {
   at: number;
@@ -25,7 +25,8 @@ export interface CallContext {
 export interface DmRecord {
   session: Session;
   call: ToolCallT;
-  response: ToolResultT;
+  /** Null when the oracle acted but its result broke the contract, so nothing was sent. */
+  response: ToolResultT | null;
   window: string;
   checkpoint: number;
   context: CallContext | null;
@@ -40,7 +41,7 @@ export interface GateDeps {
   now: () => number;
   /** Append-only denial log. The reason is recorded here and nowhere else. */
   logDenial: (e: DenialEntry) => void;
-  /** Hash-chained record of every oracle answer (NOR-499). */
+  /** Hash-chained record of every oracle answer (NOR-499). Rate-limited refusals go to the denial log only. */
   dmLog?: { record(e: DmRecord): void };
 }
 
@@ -60,7 +61,8 @@ const ENGINE_ERROR: Partial<Record<MissionError['code'], ErrorCode>> = {
 /**
  * The single door from an agent to VITRUVIUS: parse (NOR-497), authorise
  * (NOR-498), execute, then commit counters. Denials get a coarse public code;
- * the detailed reason only reaches the log.
+ * the detailed reason only reaches the log. Every answered call counts
+ * against the rate limit, refusals included.
  */
 export class Gate {
   constructor(private readonly deps: GateDeps) {}
@@ -74,12 +76,19 @@ export class Gate {
     }
     const call = parsed.call;
     // Only this session's own missions are read here: a probe at someone else's id must not pull their state into our log.
-    const owned = 'mission_id' in call.args && session.missions.has(call.args.mission_id);
-    const before = owned ? this.deps.mission((call.args as { mission_id: string }).mission_id) : null;
+    const grant = 'mission_id' in call.args ? session.missions.get(call.args.mission_id) : undefined;
+    const before = grant ? this.deps.mission((call.args as { mission_id: string }).mission_id) : null;
     const where = { window: phaseWindow(before), checkpoint: before?.checkpoints ?? 0, context: this.context(before, now) };
 
     const ctx: AuthContext = { session, mission: this.deps.mission, lore: this.deps.lore, now };
     const verdict = authorise(call, ctx);
+    if (verdict.ok === false && verdict.reason === 'rate_limited') {
+      // Not counted and not on the DM log: a flooding agent cannot grow the log past the cap.
+      this.log(session, now, call, verdict.reason);
+      return fail(call, PUBLIC_ERROR.rate_limited);
+    }
+    if (grant) countCall(grant.calls, where.window);
+    else countCall(session.calls, offMissionWindow(now));
     if (!verdict.ok) {
       this.log(session, now, call, verdict.reason);
       return this.record(session, call, fail(call, PUBLIC_ERROR[verdict.reason]), where, now);
@@ -95,10 +104,15 @@ export class Gate {
     }
     // The oracle is trusted, but its output still has to match the contract:
     // this is what keeps narrative or stray fields from leaking to an agent.
-    const response = ToolResult.parse({ protocol: PROTOCOL, call_id: call.call_id, tool: call.tool, ok: true, result });
-    const grant = 'mission_id' in call.args ? session.missions.get(call.args.mission_id) : undefined;
-    if (grant) applySuccess(call, result, grant, where.window, where.checkpoint, where.context);
-    return this.record(session, call, response, where, now);
+    const response = ToolResult.safeParse({ protocol: PROTOCOL, call_id: call.call_id, tool: call.tool, ok: true, result });
+    if (!response.success) {
+      // The engine has already acted, so its counters move and the log shows it; the result itself is never sent.
+      if (grant) commitCounters(call, grant, where.checkpoint);
+      this.record(session, call, null, where, now);
+      throw response.error;
+    }
+    if (grant) applySuccess(call, result, grant, where.checkpoint, where.context);
+    return this.record(session, call, response.data, where, now);
   }
 
   private context(m: RouteState | null, at: number): CallContext | null {
@@ -108,7 +122,7 @@ export class Gate {
   }
 
   /** Every answer to a well-formed call, refusals included, goes on the DM response log (NOR-499). */
-  private record(session: Session, call: ToolCallT, response: ToolResultT, where: Pick<DmRecord, 'window' | 'checkpoint' | 'context'>, at: number): ToolResultT {
+  private record<R extends ToolResultT | null>(session: Session, call: ToolCallT, response: R, where: Pick<DmRecord, 'window' | 'checkpoint' | 'context'>, at: number): R {
     this.deps.dmLog?.record({ session, call, response, ...where, at });
     return response;
   }
@@ -144,14 +158,13 @@ function toolOf(raw: unknown): ToolCallT['tool'] {
  * Everything a successful call changes in the session grant. Also used to
  * rebuild a grant by replaying the DM response log, so caps survive restarts.
  */
-export function applySuccess(call: ToolCallT, result: unknown, grant: MissionGrant, window: string, checkpoint: number, context: CallContext | null): void {
-  commit(call, grant, window, checkpoint);
+export function applySuccess(call: ToolCallT, result: unknown, grant: MissionGrant, checkpoint: number, context: CallContext | null): void {
+  commitCounters(call, grant, checkpoint);
   register(grant, result, context);
 }
 
-/** Counters move only after a call succeeds. `window` is the phase window the call was made in. */
-function commit(call: ToolCallT, grant: MissionGrant, window: string, checkpoint: number): void {
-  grant.calls.set(window, (grant.calls.get(window) ?? 0) + 1);
+/** Counters move only once the oracle has acted on a call. */
+export function commitCounters(call: ToolCallT, grant: MissionGrant, checkpoint: number): void {
   switch (call.tool) {
     case 'buy_intel':
       grant.spent += grant.listings.get(call.args.listing_id)!.price;
@@ -166,7 +179,7 @@ function commit(call: ToolCallT, grant: MissionGrant, window: string, checkpoint
       grant.queries.set(checkpoint, (grant.queries.get(checkpoint) ?? 0) + 1);
       return;
     case 'choose_branch':
-      grant.approvals.get(call.args.approval_id)!.used = true;
+      grant.usedApprovals.add(call.args.approval_id);
       return;
     case 'draft_intel_listing':
       grant.drafted = true;

@@ -3,14 +3,16 @@ import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { LIMITS } from '../../src/authz/authorise';
 import { Gate } from '../../src/authz/gate';
 import { newGrant, type Session } from '../../src/authz/session';
-import { canonical, DmLog, GENESIS, scheduleChainCheck } from '../../src/dmlog/dmlog';
+import { canonical, DmLog, GENESIS, scheduleChainCheck, WITHHELD } from '../../src/dmlog/dmlog';
 import { RouteEvent, type NewRouteEvent, type RouteEventT } from '../../src/mission/route/events';
 import { RouteMissionService } from '../../src/mission/route/service';
 import { MemoryEventStore } from '../../src/mission/store';
 import { PROTOCOL, type ToolCallT } from '../../src/protocol/agentTools';
-import { FULL, season, world as hollow } from '../helpers/world';
+import { StashEvent, StashService, type NewStashEvent, type StashEventT } from '../../src/stash/stash';
+import { FULL, oracle as routeOracle, season, world as hollow } from '../helpers/world';
 
 const H = 60 * 60 * 1000;
 const T0 = season.start + 30 * 60 * 1000; // daytime, clear
@@ -35,6 +37,9 @@ function world(file: string, start = T0) {
   const store = new MemoryEventStore<RouteEventT, NewRouteEvent>(RouteEvent);
   const svc = new RouteMissionService({ store, world: hollow, season, now: () => clock.t, secret: 's' });
   const log = new DmLog({ file, playerKey: KEY });
+  const stash = new StashService({ store: new MemoryEventStore<StashEventT, NewStashEvent>(StashEvent), world: hollow, now: () => clock.t });
+  const route = routeOracle(svc, stash, () => clock.t);
+  const execute = (c: ToolCallT) => (c.tool === 'look' || c.tool === 'choose_branch' ? route(c) : oracle(c));
   const gate = new Gate({
     mission: (id) => (store.read(id).length ? svc.get(id) : null),
     season,
@@ -43,13 +48,13 @@ function world(file: string, start = T0) {
     logDenial: () => {},
     dmLog: log,
   });
-  const session: Session = { session_id: 'ses_jace', player_id: 'player_aaron', agent_id: JACE, clearance: 0, missions: new Map([[M, newGrant({ loadout_budget: 10, spend_cap: 100 })]]) };
+  const session: Session = { session_id: 'ses_jace', player_id: 'player_aaron', agent_id: JACE, clearance: 0, missions: new Map([[M, newGrant({ loadout_budget: 10, spend_cap: 100 })]]), calls: new Map() };
   let n = 0;
   const call = (tool: string, args: Record<string, unknown>) =>
-    gate.handle({ protocol: PROTOCOL, call_id: `call_${String(++n).padStart(8, '0')}`, tool, args }, session, oracle);
+    gate.handle({ protocol: PROTOCOL, call_id: `call_${String(++n).padStart(8, '0')}`, tool, args }, session, execute);
   const commission = () =>
     svc.commission({ mission_id: M, mission_def_id: 'mdef_explore_shaft_seven', season_id: 'ssn_s01hollow', player_id: 'player_aaron', stake: 50, loadout: FULL, depart: 'now', standing_orders: null });
-  return { clock, svc, log, session, call, commission };
+  return { clock, svc, log, gate, session, call, commission };
 }
 
 const tmpFile = () => join(mkdtempSync(join(tmpdir(), 'allogaia-dmlog-')), 'dm.jsonl');
@@ -88,6 +93,27 @@ describe('recording', () => {
     w.session.missions.delete(M);
     w.call('look', { mission_id: M });
     expect(w.log.all().at(-1)).toMatchObject({ ok: false, error: 'unknown_id', phase: 'pre_departure:0', checkpoint: 0, context: null });
+  });
+
+  it('a flooding agent cannot grow the log past the rate limit', () => {
+    const w = world(tmpFile());
+    w.commission();
+    for (let i = 0; i < 100; i++) w.call('list_intel', { mission_id: M }); // wrong phase, over and over
+    expect(w.log.all()).toHaveLength(LIMITS.callsPerPhase);
+    expect(w.log.rebuildGrant('ses_jace', M, newGrant({ loadout_budget: 10, spend_cap: 100 })).calls).toEqual(w.session.missions.get(M)!.calls);
+  });
+
+  it('an oracle result that breaks the contract is not sent, but the action it took still counts and is logged', () => {
+    const file = tmpFile();
+    const w = world(file);
+    w.call('list_intel', { mission_id: M });
+    const broken = () => ({ spent: 30, debug: 'internal ledger dump' });
+    const buy = { protocol: PROTOCOL, call_id: 'call_broken001', tool: 'buy_intel', args: { mission_id: M, listing_id: 'lst_cheap0001', max_price: 30 } };
+    expect(() => w.gate.handle(buy, w.session, broken)).toThrow();
+    expect(w.log.all().at(-1)).toMatchObject({ ok: false, error: WITHHELD, result: null });
+    expect(w.session.missions.get(M)!.spent).toBe(30);
+    expect(new DmLog({ file, playerKey: KEY }).rebuildGrant('ses_jace', M, newGrant({ loadout_budget: 10, spend_cap: 100 })).spent).toBe(30);
+    expect(w.log.check().ok).toBe(true);
   });
 
   it('stores no prose and no raw player id', () => {
@@ -144,6 +170,16 @@ describe('tamper evidence', () => {
     expect(log.check()).toMatchObject({ ok: false, broken_at: 3, reason: 'prev_hash does not match' });
   });
 
+  it('a line that is not an entry, or a file cut short, is reported rather than thrown', () => {
+    const file = tmpFile();
+    const { log } = playOneLeg(file);
+    const ls = lines(file);
+    appendFileSync(file, 'garbage\n');
+    expect(log.check()).toMatchObject({ ok: false, broken_at: 9, reason: 'not a valid log entry' });
+    rewrite(file, ls.slice(0, -1)); // a consistent chain, one entry short
+    expect(log.check()).toMatchObject({ ok: false, broken_at: 8, reason: 'file differs from the entries written' });
+  });
+
   it('a tampered file refuses to load; a torn final write is dropped', () => {
     const tampered = tmpFile();
     playOneLeg(tampered);
@@ -198,6 +234,20 @@ describe('caps survive a restart', () => {
     expect([...rebuilt.observed]).toEqual(['node_drift_market:day:clear:environment:sandstorm']);
   });
 
+  it('rebuilds spent approvals before the player\'s approvals are loaded back', () => {
+    const file = tmpFile();
+    const a = world(file);
+    a.commission();
+    const look = a.call('look', { mission_id: M }) as { result: { branches: { branch_id: string; kind: string }[] } };
+    const go = look.result.branches.find((b) => b.kind === 'continue')!.branch_id;
+    a.session.missions.get(M)!.approvals.set('apr_aaaa0001', { branch_id: go, expires_at: T0 + H });
+    expect(a.call('choose_branch', { mission_id: M, branch_id: go, approval_id: 'apr_aaaa0001' }).ok).toBe(true);
+
+    const rebuilt = new DmLog({ file, playerKey: KEY }).rebuildGrant('ses_jace', M, newGrant({ loadout_budget: 10, spend_cap: 100 }));
+    expect(rebuilt.approvals.size).toBe(0);
+    expect(rebuilt.usedApprovals).toEqual(new Set(['apr_aaaa0001']));
+  });
+
   it('a restarted server still refuses the 11th query at the checkpoint', () => {
     const file = tmpFile();
     const a = playOneLeg(file);
@@ -224,6 +274,9 @@ describe('scheduled check', () => {
       writeFileSync(file, readFileSync(file, 'utf8').replace('"spent":30', '"spent":3'));
       vi.advanceTimersByTime(60_000);
       expect(alarms).toEqual([expect.objectContaining({ ok: false, broken_at: 2 })]);
+      appendFileSync(file, 'not json\n'); // must raise the alarm, not throw out of the timer
+      vi.advanceTimersByTime(60_000);
+      expect(alarms).toHaveLength(2);
       stop();
     } finally {
       vi.useRealTimers();

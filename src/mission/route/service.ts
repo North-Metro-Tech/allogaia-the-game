@@ -7,8 +7,8 @@ import { MissionError } from '../errors';
 import { commit, seedFor } from '../resolver';
 import type { EventStore } from '../store';
 import type { StashService } from '../../stash/stash';
-import { Kit, Loadout, PlayerId, StandingOrders, type NewRouteEvent, type RouteAuthorityT, type RouteEventT, type StandingOrdersT } from './events';
-import { add, advance, decide, fold, packCapacity, units, type RouteContext, type RouteState } from './machine';
+import { Kit, Loadout, PlayerId, StandingOrders, type BranchT, type NewRouteEvent, type RouteAuthorityT, type RouteEventT, type StandingOrdersT } from './events';
+import { add, advance, decide, exitsAt, fold, packCapacity, units, type RouteContext, type RouteState } from './machine';
 
 export interface RouteConfig {
   holdMs: number;
@@ -45,6 +45,8 @@ export interface RouteDeps {
   /** Where kit comes from and loot goes. Without it, runs carry no kit (tests, simulation). */
   stash?: StashService;
   onEvent?: (e: RouteEventT) => void;
+  /** A mission `tick` could not advance. Without it, `tick` throws once every other mission has been advanced. */
+  onError?: (missionId: string, err: unknown) => void;
 }
 
 /** Runs route missions from their event logs; holds no state of its own, so restarts resume from the logs. */
@@ -97,15 +99,34 @@ export class RouteMissionService {
 
   decide(missionId: string, branchId: string, authority: RouteAuthorityT): RouteState {
     const s = this.step(missionId);
-    this.write(missionId, s.seq, [decide(s, branchId, authority, this.deps.now())]);
+    this.write(missionId, s.seq, [decide(s, branchId, authority, this.deps.now(), this.ctx(missionId))]);
     return this.step(missionId);
   }
 
-  /** Advances every live mission, and settles any resolved run whose payout has not landed (crash recovery). */
+  /** The open checkpoint's exits, risk-rated for leaving now: what `look` shows. */
+  exits(missionId: string): BranchT[] {
+    return exitsAt(this.step(missionId), this.deps.now(), this.ctx(missionId));
+  }
+
+  /**
+   * Advances every live mission, and settles any resolved run whose payout has not landed (crash recovery).
+   * Missions are isolated: one that fails (a corrupt log, say) never holds up the rest.
+   */
   tick(): RouteState[] {
-    const all = this.deps.store.missionIds().map((id) => this.get(id));
-    for (const s of all) if (s.status === 'resolved') this.settle(s);
-    return all.filter((s) => s.status !== 'resolved').map((s) => this.step(s.mission_id));
+    const live: RouteState[] = [];
+    const failed: unknown[] = [];
+    for (const id of this.deps.store.missionIds()) {
+      try {
+        const s = this.get(id);
+        if (s.status === 'resolved') this.settle(s);
+        else live.push(this.step(id));
+      } catch (err) {
+        failed.push(err);
+        this.deps.onError?.(id, err);
+      }
+    }
+    if (failed.length && !this.deps.onError) throw new AggregateError(failed, `${failed.length} mission(s) could not advance`);
+    return live;
   }
 
   private step(missionId: string): RouteState {
@@ -150,33 +171,55 @@ export class MissionQueue {
     return this.queues[playerId] ?? [];
   }
 
-  /** Commissions the head of each queue whose mission is not running, and drops finished ones. */
-  pump(svc: RouteMissionService): void {
+  /**
+   * Commissions the head of each queue whose mission is not running, and drops finished ones.
+   * Queues are isolated: a request that can never start is dropped so the rest of that queue
+   * runs; any other failure is retried on the next pump. Neither holds up other players.
+   * Without `onError`, failures are thrown once every queue has been pumped.
+   */
+  pump(svc: RouteMissionService, onError?: (playerId: string, req: MissionRequestT, err: unknown) => void): void {
+    const failed: unknown[] = [];
     for (const [player, q] of Object.entries(this.queues)) {
       while (q.length) {
         const head = q[0]!;
-        let state: RouteState | null;
         try {
-          state = svc.get(head.mission_id);
-        } catch {
-          state = null;
+          const state = stateOf(svc, head.mission_id);
+          if (!state) {
+            svc.commission(head);
+            break;
+          }
+          if (state.status !== 'resolved') break;
+          q.shift();
+        } catch (err) {
+          failed.push(err);
+          onError?.(player, head, err);
+          if (!(err instanceof MissionError && NEVER_STARTS.includes(err.code))) break;
+          q.shift();
         }
-        if (!state) {
-          svc.commission(head);
-          break;
-        }
-        if (state.status !== 'resolved') break;
-        q.shift();
       }
       if (!q.length) delete this.queues[player];
     }
     this.save();
+    if (failed.length && !onError) throw new AggregateError(failed, `${failed.length} queued mission(s) could not start`);
   }
 
   private save(): void {
     if (!this.file) return;
     writeFileSync(`${this.file}.tmp`, JSON.stringify(this.queues));
     renameSync(`${this.file}.tmp`, this.file);
+  }
+}
+
+/** Commission refusals that no retry can fix: the definition, kit or stash setup is wrong. */
+const NEVER_STARTS: readonly MissionError['code'][] = ['unknown_mission', 'over_capacity', 'invalid_event'];
+
+/** The mission's state, or null if it has not been commissioned. Any other failure (a corrupt log) is thrown. */
+function stateOf(svc: RouteMissionService, missionId: string): RouteState | null {
+  try {
+    return svc.get(missionId);
+  } catch (err) {
+    if (err instanceof MissionError && err.code === 'unknown_mission') return null;
+    throw err;
   }
 }
 
