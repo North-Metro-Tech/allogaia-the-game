@@ -3,6 +3,7 @@ import type { Brain } from '../brain/brain';
 import type { Perception, WorldEvent } from '../world/types';
 
 const TIMEOUT = Symbol('timeout');
+const ABORTED = Symbol('aborted');
 
 export interface StepRecord {
   perception: Perception;
@@ -20,7 +21,8 @@ export class AgentLoop {
     private readonly timeoutMs = 10_000,
   ) {}
 
-  async step(): Promise<StepRecord> {
+  /** `signal` lets the caller give up on the step (a reset): the brain is aborted as on a timeout and the step records a brain error. */
+  async step(signal?: AbortSignal): Promise<StepRecord> {
     const perception = this.api.perceive();
     const started = performance.now();
     const controller = new AbortController();
@@ -31,17 +33,27 @@ export class AgentLoop {
         resolve(TIMEOUT);
       }, this.timeoutMs);
     });
+    let settleAborted!: (value: typeof ABORTED) => void;
+    const aborted = new Promise<typeof ABORTED>((resolve) => (settleAborted = resolve));
+    const onAbort = (): void => {
+      controller.abort();
+      settleAborted(ABORTED);
+    };
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener('abort', onAbort, { once: true });
 
     let decision: unknown;
     let event: WorldEvent;
     try {
-      decision = await Promise.race([this.brain.decide(perception, controller.signal), timeout]);
-      event = decision === TIMEOUT ? this.api.fail('brain-timeout') : this.api.act(decision);
+      decision = await Promise.race([this.brain.decide(perception, controller.signal), timeout, aborted]);
+      // Once the caller has given up nothing reaches the world, not even a decision that beat the abort.
+      event = signal?.aborted ? this.api.fail('brain-error') : decision === TIMEOUT ? this.api.fail('brain-timeout') : this.api.act(decision);
     } catch (err) {
       decision = err instanceof Error ? err.message : String(err);
       event = this.api.fail('brain-error');
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
     }
 
     return { perception, decision, event, decideMs: performance.now() - started };

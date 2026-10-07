@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AgentLoop } from '../src/agent/loop';
 import type { Brain } from '../src/brain/brain';
 import { RogueBrain } from '../src/brain/rogue';
@@ -51,6 +51,73 @@ describe('AgentLoop', () => {
     const { loop } = setup(slow, 20);
     expect((await loop.step()).event).toEqual({ type: 'rejected', reason: 'brain-timeout' });
     expect(aborted).toBe(true);
+  });
+
+  it('an external abort aborts the brain and costs a tick, not budget', async () => {
+    let aborted = false;
+    const deaf: Brain = {
+      id: 'deaf',
+      // Never settles, even once aborted: the loop must not wait on it.
+      decide: (_p, signal) =>
+        new Promise(() => {
+          signal.addEventListener('abort', () => (aborted = true));
+        }),
+    };
+    const { api, loop } = setup(deaf, 60_000);
+    const external = new AbortController();
+    const pending = loop.step(external.signal);
+    external.abort();
+    expect((await pending).event).toEqual({ type: 'rejected', reason: 'brain-error' });
+    expect(aborted).toBe(true);
+    expect(api.perceive().agent.actionsLeft).toBe(50);
+  });
+
+  it('an already-aborted signal does the same, even for a brain that answers at once', async () => {
+    let seen: AbortSignal | undefined;
+    const eager: Brain = {
+      id: 'eager',
+      decide: async (_p, signal) => {
+        seen = signal;
+        return { kind: 'move', to: 'corridor' };
+      },
+    };
+    const { world, api, loop } = setup(eager);
+    expect((await loop.step(AbortSignal.abort())).event).toEqual({ type: 'rejected', reason: 'brain-error' });
+    expect(seen?.aborted).toBe(true);
+    expect(api.perceive().agent.actionsLeft).toBe(50);
+    expect(world.agentAt).toBe('bay');
+  });
+
+  it('an aborted step leaves no timer running', async () => {
+    vi.useFakeTimers();
+    try {
+      const { loop } = setup({ id: 'deaf', decide: () => new Promise(() => {}) });
+      const external = new AbortController();
+      const pending = loop.step(external.signal);
+      expect(vi.getTimerCount()).toBe(1);
+      external.abort();
+      await pending;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a step that finishes normally leaves no listener on the external signal', async () => {
+    let seen: AbortSignal | undefined;
+    const quick: Brain = {
+      id: 'quick',
+      decide: async (_p, signal) => {
+        seen = signal;
+        return { kind: 'wait' };
+      },
+    };
+    const { loop } = setup(quick);
+    const external = new AbortController();
+    expect((await loop.step(external.signal)).event).toEqual({ type: 'waited' });
+    // A listener left behind would abort the finished step's brain signal.
+    external.abort();
+    expect(seen?.aborted).toBe(false);
   });
 
   it('a brain that returns the string "timeout" is not mistaken for a timeout', async () => {
