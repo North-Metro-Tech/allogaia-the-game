@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HELIOS_DAY_MS, timeOfDay, type Season } from '../../../src/content/calendar';
 import { loadWorld, type WorldT } from '../../../src/content/world';
 import { MissionError } from '../../../src/mission/errors';
@@ -265,6 +265,30 @@ describe('kit, counters and the pack', () => {
     expect(store.reads.get('msn_done000001')).toBeUndefined();
     expect(store.reads.get('msn_live000001')).toBeGreaterThan(0); // live missions still advance
     expect(x.stashStore.read('player_aaron').filter((e) => e.type === 'credited' && e.mission_id === 'msn_done000001')).toHaveLength(1);
+  });
+
+  it('a mission is skipped only once its payout has landed: a settle that fails is tried again on the next tick', () => {
+    const store = new CountingStore(RouteEvent);
+    const before = setup(store, false); // crashed before the stash write
+    before.svc.commission(req('msn_settle0002'));
+    drive(before, 'msn_settle0002', kind('withdraw'));
+    const failed: string[] = [];
+    const after = setup(store, true, { onError: (id) => failed.push(id) });
+    after.clock.t = before.clock.t;
+    const credits = () => after.stashStore.read('player_aaron').filter((e) => e.type === 'credited');
+    vi.spyOn(after.stash, 'settle').mockImplementationOnce(() => {
+      throw new Error('stash unavailable');
+    });
+    after.svc.tick();
+    expect(failed).toEqual(['msn_settle0002']);
+    expect(credits()).toHaveLength(0);
+    after.svc.tick();
+    expect(failed).toHaveLength(1);
+    expect(credits()).toHaveLength(1);
+    store.reads.clear();
+    for (let i = 0; i < 3; i++) after.svc.tick();
+    expect(store.reads.get('msn_settle0002')).toBeUndefined();
+    expect(credits()).toHaveLength(1);
   });
 });
 

@@ -1,4 +1,4 @@
-import { closeSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, truncateSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { acquireWriterLock, fsyncDir } from './durable';
 import { MissionError } from './errors';
@@ -55,7 +55,9 @@ const MISSION_KEY: StreamKey<{ mission_id: string }> = { pattern: /^msn_[a-z0-9]
  * by fsync, so a crash leaves either the whole batch or a torn final line.
  * A torn final line (no trailing newline) is a write that never completed: read ignores it
  * and never writes; the next append cuts it off first. Any other bad line is corruption and throws.
- * One process writes a directory at a time: its first append takes `.writer.lock` there.
+ * One process writes a directory at a time: its first append takes `.writer.lock` there. That
+ * holds for processes on one host in one pid namespace only (see `acquireWriterLock`): containers
+ * or hosts sharing the directory must not run two writers.
  */
 export class FileEventStore<E extends { seq: number }, N> implements EventStore<E, N> {
   constructor(
@@ -80,15 +82,18 @@ export class FileEventStore<E extends { seq: number }, N> implements EventStore<
     const { file, events: current, whole, size } = this.scan(missionId);
     if (current.length !== expectedSeq) throw new MissionError('conflict', `expected seq ${expectedSeq}, log at ${current.length}`);
     const stored = stamp(this.schema, expectedSeq, events);
+    // A torn tail: the new lines must not glue onto it. Cut by path, as a handle opened to append may not truncate (Windows).
+    if (size > whole) truncateSync(file, whole);
     const fd = openSync(file, 'a');
     try {
-      if (size > whole) ftruncateSync(fd, whole); // a torn tail: the new lines must not glue onto it
       writeFileSync(fd, stored.map((e) => `${JSON.stringify(e)}\n`).join('')); // all of it or a throw: a short write must not pass for a whole batch
       fsyncSync(fd);
     } finally {
       closeSync(fd);
     }
-    if (whole === 0) fsyncDir(this.dir); // the stream's first lines: the file's directory entry must survive too
+    // The stream's first lines: the file's directory entry must survive too. If this throws, the
+    // batch is already written and fsynced, so a retry sees it (a conflict) rather than writing it twice.
+    if (whole === 0) fsyncDir(this.dir);
     return stored;
   }
 
