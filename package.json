@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "schema:gen": "UPDATE_SCHEMA=1 vitest run tests/protocol"
+    "schema:gen": "UPDATE_SCHEMA=1 vitest run tests/protocol tests/intel/packet.test.ts"
   },
   "dependencies": {
     "phaser": "4.2.1",

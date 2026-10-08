@@ -8,6 +8,9 @@ import { applySuccess, commitCounters, type DmRecord } from '../authz/gate';
 import { countCall, type MissionGrant } from '../authz/session';
 import { acquireWriterLock, fsyncDir } from '../mission/durable';
 import { ToolCall } from '../protocol/agentTools';
+import { canonical } from '../protocol/canonical';
+
+export { canonical };
 
 /**
  * DM response log (NOR-499): an append-only, hash-chained record of every
@@ -62,19 +65,6 @@ export const DmEntry = z.strictObject({
 export type DmEntryT = z.infer<typeof DmEntry>;
 
 export type Verification = { ok: true; length: number; head: string } | { ok: false; broken_at: number; reason: string };
-
-/** Canonical JSON: keys sorted at every level, so the same data always hashes the same. */
-export function canonical(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
-  if (v && typeof v === 'object') {
-    return `{${Object.keys(v)
-      .sort()
-      .filter((k) => (v as Record<string, unknown>)[k] !== undefined)
-      .map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`)
-      .join(',')}}`;
-  }
-  return JSON.stringify(v);
-}
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
