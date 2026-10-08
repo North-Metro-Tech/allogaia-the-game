@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { HELIOS_DAY_MS } from '../content/calendar';
 import { NodeId } from '../content/world';
 import { checkProvenance, PROVENANCE_FAILURES, readAttestation, subject } from '../intel/attestation';
 import { PublicKey } from '../intel/keys';
@@ -52,6 +53,13 @@ import {
 
 /** How far ahead of the broker's clock a packet may be dated. */
 export const MAX_CLOCK_SKEW_MS = 60_000;
+/**
+ * Times a buyer sees are rounded down to this (one Helios day). An exact time is a fingerprint:
+ * every listing from one run shares its `resolved_at`, so it would link them to each other and,
+ * after one purchase, to the seller.
+ */
+export const SHOWN_TIME_BUCKET_MS = HELIOS_DAY_MS;
+const coarse = (t: number) => t - (t % SHOWN_TIME_BUCKET_MS);
 
 export const REJECT_REASONS = [
   ...DROP_REASONS,
@@ -136,8 +144,9 @@ export interface ListingView {
   price: number;
   /** The worst across the bundle: `mismatch` if any claim disagrees with the seller's own run. */
   own_run_match: 'match' | 'mismatch';
-  /** When the run resolved (the attestation's `resolved_at`), never the seller's own date. */
+  /** When the run resolved (the attestation's `resolved_at`), never the seller's own date. Rounded down to `SHOWN_TIME_BUCKET_MS`. */
   observed_at: number;
+  /** Rounded down to `SHOWN_TIME_BUCKET_MS`. */
   listed_at: number;
 }
 
@@ -348,7 +357,7 @@ export class Broker {
     return { ok: true, listing: this.view(this.state.listings.get(listing_id)!), replayed: false };
   }
 
-  /** Open listings, in the order they were listed, without the caller's own. */
+  /** Open listings, without the caller's own, ordered by listing id (not by when they were listed, which would group a seller's listings). */
   browse(account: string, query: unknown = {}): Outcome<{ listings: ListingView[] }> {
     const at = this.deps.now();
     if (!PlayerId.safeParse(account).success) return this.reject('browse', null, at, 'invalid_request');
@@ -361,7 +370,8 @@ export class Broker {
     const listings = [...this.state.listings.values()]
       .filter((l) => l.seller !== account && (!intel_type || l.intel_type === intel_type) && (!intel_class || l.intel_class === intel_class))
       .map((l) => this.view(l))
-      .filter((v) => !node_id || v.nodes.includes(node_id));
+      .filter((v) => !node_id || v.nodes.includes(node_id))
+      .sort((a, b) => (a.listing_id < b.listing_id ? -1 : 1));
     return { ok: true, listings };
   }
 
@@ -403,8 +413,8 @@ export class Broker {
       claim_count: l.packets.length,
       price: l.price,
       own_run_match: l.packets.some((x) => x.own_run_match === 'mismatch') ? 'mismatch' : 'match',
-      observed_at: this.state.attestations.get(l.attestation_ref)!.attestation.resolved_at,
-      listed_at: l.listed_at,
+      observed_at: coarse(this.state.attestations.get(l.attestation_ref)!.attestation.resolved_at),
+      listed_at: coarse(l.listed_at),
     };
   }
 

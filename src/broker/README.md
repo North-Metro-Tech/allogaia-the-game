@@ -75,8 +75,9 @@ All times are milliseconds on the game clock. Packet `issued_at` and attestation
 * A refusal tied to one packet carries `packet_index`.
 
 **`browse(account, { intel_type?, intel_class?, node_id? })` → `{ listings }`**
-* Returns open listings in the order they were listed, without the caller's own.
+* Returns open listings without the caller's own, ordered by listing id. Ordering by listing time would place one seller's listings side by side.
 * Each `ListingView` holds: id, type, hazard class, nodes, claim count, price, `own_run_match` (`mismatch` if any claim in the bundle disagrees with the seller's run), `observed_at` (the run's `resolved_at`) and `listed_at`.
+* Both times are rounded down to the Helios day (`SHOWN_TIME_BUCKET_MS`). An exact `resolved_at` is shared by every listing from one run, so it would link them, and after one purchase it would tie them to the seller. Listings from one run can still be partly linked by their nodes; full unlinkability is not a v0 goal.
 * A view never shows the seller, the packet ids, the author key, the attestation ref, the bodies, the colour or `issued_at`. Any of these would let a buyer confirm what they have not paid for, or identify the seller.
 * The `listing_id` is a hash of the signed wire packets, signatures included. A hash of the unsigned fields would let a buyer test guessed claims against it for free, because the claim space is small (tested).
 
@@ -91,7 +92,7 @@ All times are milliseconds on the game clock. Packet `issued_at` and attestation
   6. `self_purchase`
   7. `price_above_max`
   8. `insufficient_credits`
-* The receipt holds the price, the fee, the buyer's current balance, `observed_at`, and `packets`: the seller's signed wire bytes. Run each one through `readPacket` before use.
+* The receipt holds the price, the fee, the buyer's current balance, `observed_at` (rounded down to the Helios day), and `packets`: the seller's signed wire bytes. Run each one through `readPacket` before use.
 * The receipt never names the seller.
 
 **`balance(account)`, `snapshot()`, `client(account)`**

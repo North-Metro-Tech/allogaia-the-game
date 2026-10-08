@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Broker, MAX_CLOCK_SKEW_MS, REJECT_REASONS, type ListingView } from '../../src/broker/broker';
+import { Broker, MAX_CLOCK_SKEW_MS, REJECT_REASONS, SHOWN_TIME_BUCKET_MS, type ListingView } from '../../src/broker/broker';
 import { MAX_LISTING_PACKETS } from '../../src/broker/market';
 import { signAttestation } from '../../src/intel/attestation';
 import { MAX_PACKET_BYTES, readPacket } from '../../src/intel/packet';
@@ -8,6 +8,7 @@ import { stranger } from '../intel/fixtures';
 import { author, BUYER, CLOSES_AT, market, opened, oracle, OTHER, RESOLVED_AT, run, RUN, SEASON, SELLER, wire } from './helpers';
 
 const MSN = 'msn_buyer00001';
+const day = (t: number) => t - (t % SHOWN_TIME_BUCKET_MS);
 const buyReq = (listing_id: string, over = {}) => ({ listing_id, mission_id: MSN, max_price: 1_000, ...over });
 
 /** A market with the seller's fauna bundle (predator + mould) listed at 50. */
@@ -37,15 +38,15 @@ describe('the market, end to end', () => {
         claim_count: 2,
         price: 50,
         own_run_match: 'match',
-        observed_at: RESOLVED_AT,
-        listed_at: RESOLVED_AT + 60_000,
+        observed_at: day(RESOLVED_AT),
+        listed_at: day(RESOLVED_AT + 60_000),
       },
     ]);
     expect(m.broker.browse(SELLER)).toEqual({ ok: true, listings: [] }); // not your own
 
     const r = m.broker.buy(BUYER, buyReq(m.listing.listing_id));
     if (!r.ok) throw new Error(r.reason);
-    expect(r).toMatchObject({ price: 50, fee: 5, balance: 50, observed_at: RESOLVED_AT, replayed: false });
+    expect(r).toMatchObject({ price: 50, fee: 5, balance: 50, observed_at: day(RESOLVED_AT), replayed: false });
     expect([...r.packets].sort()).toEqual([...m.packets].sort());
     for (const p of r.packets) expect(readPacket(p, () => {}).ok).toBe(true);
     expect(m.broker.balance(SELLER)).toBe(45);
@@ -68,12 +69,27 @@ describe('the market, end to end', () => {
     for (const secret of [SELLER, m.ref, author.publicKey, 'burrowing_predator', 'spore_mould', 'high', 'pkt_']) expect(text).not.toContain(secret);
   });
 
+  it('shows times only to the Helios day, and orders by listing id, so one run\'s listings do not stand out', () => {
+    const m = opened();
+    const other = run({ mission_id: 'msn_other00001', resolved_at: RESOLVED_AT + 7 });
+    m.broker.attest(other.att, OTHER);
+    m.broker.list(SELLER, { packets: [wire(RUN.warning, m.ref)], price: 5 });
+    m.broker.list(OTHER, { packets: [wire(RUN.warning, other.ref)], price: 5 });
+    m.clock.t += 1;
+    m.broker.list(SELLER, { packets: [wire(RUN.location, m.ref)], price: 5 });
+    const seen = (m.broker.browse(BUYER) as { listings: ListingView[] }).listings;
+    expect(new Set(seen.map((v) => v.observed_at))).toEqual(new Set([day(RESOLVED_AT)]));
+    expect(new Set(seen.map((v) => v.listed_at)).size).toBe(1);
+    expect(seen.map((v) => v.listing_id)).toEqual(seen.map((v) => v.listing_id).sort());
+    expect(m.broker.snapshot().listings.map((l) => l.listed_at)).toEqual([RESOLVED_AT + 60_000, RESOLVED_AT + 60_000, RESOLVED_AT + 60_001]); // the host keeps exact times
+  });
+
   it('filters by type, hazard class and node', () => {
     const m = listedMarket();
     expect(m.broker.list(SELLER, { packets: [wire(RUN.warning, m.ref)], price: 10 }).ok).toBe(true);
     const ids = (q: unknown) => {
       const r = m.broker.browse(BUYER, q);
-      return r.ok ? r.listings.map((l) => l.intel_type) : r.reason;
+      return r.ok ? r.listings.map((l) => l.intel_type).sort() : r.reason;
     };
     expect(ids({})).toEqual(['hazard', 'warning']);
     expect(ids({ intel_type: 'warning' })).toEqual(['warning']);
