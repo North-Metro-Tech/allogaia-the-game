@@ -6,8 +6,10 @@ import { PLANETARY_SEASONS, TIMES_OF_DAY, WEATHER } from './calendar';
  * Authored world format (seasonal-content-and-mission-architecture.md §3).
  *
  * This is what Aaron writes (or the Hermes pipeline drafts and Aaron edits)
- * and what loads into Neo4j (NOR-512). Everything VITRUVIUS can say about
- * the world comes from here plus the clock and the season seed: it never
+ * and what CLARR-E compiles from the season rulebook into VITRUVIUS's
+ * content pack (NOR-512, ADR-CG-021, ADR-CG-022). VITRUVIUS never reads Neo4j.
+ * Everything it can say about the world comes from here plus the clock and
+ * the season seed: it never
  * invents a fact. Prose descriptions are authored text, so they are trusted
  * the same way canon is; they are never written by a player.
  */
