@@ -6,7 +6,7 @@ NOR-514 builds what a resolved run produces:
 2. **A field report** in plain text, built from the mission log and the DM response log.
 3. **Packets the player can list.** Every body is a fact the run attested. The player signs and lists them.
 
-The run also gets **its one graph update**, written through the CLARR-E port. NOR-496 implements that port. Until then, `MemoryGraphWriter` stands in.
+The run also gets **its one graph update**, written through the CLARR-E port to the season ledger; it reaches Neo4j only if canonised at season end (ADR-CG-021, ADR-CG-022). NOR-496 implements that port. Until then, `MemoryGraphWriter` stands in.
 
 | File | Side | Role |
 |---|---|---|
@@ -155,7 +155,7 @@ A player who wants to lie can still sign a packet by hand. The broker lists it a
 |---|---|
 | Stake escrow and payout, reputation, cooldowns | NOR-507 |
 | Real grade values and a reward base | NOR-520 |
-| The Neo4j adapter and the Pratchett contradiction bonus | NOR-496, M5 |
+| The season-ledger writer (a file log, not a Neo4j adapter; ADR-CG-022) and the Pratchett contradiction bonus | NOR-496, M5 |
 | Real oracle handlers | NOR-316 |
 | Automatic publishing of an approved draft through the Gate | Gate wiring |
 | The forgery check (it reuses `runFacts`, `ownEntries` and the signed head) | NOR-518 |

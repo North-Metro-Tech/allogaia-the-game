@@ -9,12 +9,13 @@ import { Ids } from '../protocol/ids';
 import { GRADES, metHazards } from './facts';
 
 /**
- * The mission's one write to the lore graph (NOR-514; mvp-scope: one Neo4j
- * write per mission). A summary node plus up to five semantic facts, chosen
+ * The mission's one write to CLARR-E's season ledger (NOR-514; mvp-scope: one
+ * season-ledger write per mission). It reaches Neo4j only if it is canonised
+ * at season end (ADR-CG-021, ADR-CG-022). A summary node plus up to five semantic facts, chosen
  * from what the oracle attested for the run, never invented. Ids, enums and
  * integers only: no prose, no player id, nothing a buyer could join to a seller.
  *
- * CLARR-E (NOR-496) implements `GraphWriter` behind a durable outbox; until
+ * CLARR-E (NOR-496) implements `GraphWriter` as the season-ledger file log; until
  * then `MemoryGraphWriter` stands in for tests and the sim. This file is the
  * contract between the two.
  */
