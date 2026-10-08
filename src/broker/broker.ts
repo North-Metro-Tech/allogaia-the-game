@@ -54,7 +54,7 @@ import {
 /** How far ahead of the broker's clock a packet may be dated. */
 export const MAX_CLOCK_SKEW_MS = 60_000;
 /**
- * Times a buyer sees are rounded down to this (one Helios day). An exact time is a fingerprint:
+ * Times a buyer sees are rounded down to a bucket this long (one Helios day). An exact time is a fingerprint:
  * every listing from one run shares its `resolved_at`, so it would link them to each other and,
  * after one purchase, to the seller.
  */
@@ -144,9 +144,9 @@ export interface ListingView {
   price: number;
   /** The worst across the bundle: `mismatch` if any claim disagrees with the seller's own run. */
   own_run_match: 'match' | 'mismatch';
-  /** When the run resolved (the attestation's `resolved_at`), never the seller's own date. Rounded down to `SHOWN_TIME_BUCKET_MS`. */
+  /** When the run resolved (the attestation's `resolved_at`), never the seller's own date. Rounded down to a `SHOWN_TIME_BUCKET_MS` bucket. */
   observed_at: number;
-  /** Rounded down to `SHOWN_TIME_BUCKET_MS`. */
+  /** Rounded down to a `SHOWN_TIME_BUCKET_MS` bucket. */
   listed_at: number;
 }
 

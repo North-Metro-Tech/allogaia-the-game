@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { renderFieldReport } from '../../src/debrief/report';
+import { fieldReport, renderFieldReport } from '../../src/debrief/report';
 import { MET, playedRun, stack } from '../helpers/stack';
-import { MINE, PLAYER, world } from '../helpers/world';
+import { MINE, PLAYER, season, world } from '../helpers/world';
 
 const DRAFT = { claims: [{ kind: 'observation', node_id: 'node_drift_market', time_of_day: 'day', weather: 'clear', claim: { intel_class: 'environment', hazard_code: 'sandstorm', severity: 'high' } }], ask_price: 30, bond: 0 };
 
@@ -63,6 +63,27 @@ describe('the field report', () => {
     const strip = (x: object) => ({ ...x, intel: { ...(x as any).intel, attestation_ref: '' } });
     expect(strip(early.debrief.report(MINE, PLAYER)!)).toEqual(strip(late.debrief.report(MINE, PLAYER)!));
     expect(late.debrief.report(MINE, PLAYER)).toEqual(late.debrief.report(MINE, PLAYER));
+  });
+
+  it('does not count another player\'s probes at the run', () => {
+    const plain = playedRun();
+    plain.wait(1);
+    const probed = playedRun();
+    const stranger = { session_id: 'ses_other', player_id: 'player_other', agent_id: 'agt_othercalder', clearance: 0, missions: new Map(), calls: new Map() };
+    probed.gate.handle({ protocol: 'allogaia.agent-tools/1', call_id: 'call_probe0001', tool: 'look', args: { mission_id: MINE } }, stranger, () => ({}));
+    expect(probed.dmLog.all().at(-1)).toMatchObject({ ok: false, mission_id: MINE });
+    probed.wait(1);
+    expect(probed.debrief.report(MINE, PLAYER)!.oracle).toEqual(plain.debrief.report(MINE, PLAYER)!.oracle);
+  });
+
+  it('warns when the revealed seed does not match the commitment', () => {
+    const s = playedRun();
+    s.wait(1);
+    const held = s.broker.attestation(MINE)!;
+    const events = s.routeStore.read(MINE).map((e) => (e.type === 'mission_resolved' ? { ...e, seed: 'e'.repeat(64) } : e));
+    const r = fieldReport({ events, dm: [], attestation: held.attestation, attestation_ref: held.ref, season });
+    expect(r.seed_verified).toBe(false);
+    expect(renderFieldReport(r, world)).toContain('WARNING: the seed does not match the commitment made at commissioning.');
   });
 
   it('is for the run\'s owner only, once it is attested', () => {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { HELIOS_DAY_MS } from '../content/calendar';
+import { heliosDay, type Season } from '../content/calendar';
 import { NodeId } from '../content/world';
 import type { AttestationT } from '../intel/attestation';
 import { Fact, type FactT } from '../intel/packet';
@@ -34,8 +34,8 @@ export const MissionGraphWrite = z.strictObject({
     mission_def_id: MissionDefId,
     tier: z.enum(OUTCOME_TIERS),
     reason: z.enum(RESOLUTION_REASONS),
-    /** Rounded down to the Helios day: an exact time would tie the run to its listings. */
-    resolved_at: z.int(),
+    /** The Helios day of the season it resolved on: an exact time would tie the run to its listings. */
+    resolved_day: z.int(),
     /** Nodes the run arrived at, in first-visit order. */
     visited: z.array(NodeId).min(1).max(256),
   }),
@@ -69,10 +69,11 @@ const severity = (f: FactT) => (f.intel_type === 'hazard' ? SEVERITY_RANK[f.body
 /**
  * The graph write for a resolved run, from its held attestation and mission log. Facts: the
  * hazards it met, then those it was told of, each strongest first; then everything else in
- * attestation order. As many as the tier yields; failure tiers keep only the worst hazard met
- * (mission spec §5). Pure: a retry builds the same write.
+ * attestation order (a hazard of severity none ranks with the rest: it is not a hazard to warn of).
+ * As many as the tier yields; failure tiers keep only the worst hazard met above none, their one
+ * "attested negative fact" (mission spec §5). Pure: a retry builds the same write.
  */
-export function graphWrite(att: AttestationT, events: readonly RouteEventT[]): MissionGraphWriteT {
+export function graphWrite(att: AttestationT, events: readonly RouteEventT[], season: Season): MissionGraphWriteT {
   const first = events[0];
   const last = events.at(-1);
   if (first?.type !== 'mission_commissioned' || last?.type !== 'mission_resolved') throw new Error('graphWrite: not a resolved mission log');
@@ -96,7 +97,7 @@ export function graphWrite(att: AttestationT, events: readonly RouteEventT[]): M
       mission_def_id: first.mission_def_id,
       tier: last.tier,
       reason: last.reason,
-      resolved_at: last.at - (last.at % HELIOS_DAY_MS),
+      resolved_day: heliosDay(season, last.at),
       visited,
     },
     facts: order.slice(0, grade.graph_yield).map((x) => ({ source: x.src, fact: x.fact })),

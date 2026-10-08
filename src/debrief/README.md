@@ -108,8 +108,8 @@ The tier comes from the route machine (placeholder, NOR-520) and is signed into 
 | critical_success | 100% | x1.5 | 5 | Reputation up |
 | success | 100% | x1.0 | 5 | Reputation up |
 | partial_success | 100% | x0.4 | 3 | None |
-| failure | 50% | — | 1, the worst hazard met | Short cooldown |
-| critical_failure | 25% | — | 1, the worst hazard met | Compromised |
+| failure | 50% | — | 1, the worst hazard met (above none) | Short cooldown |
+| critical_failure | 25% | — | 1, the worst hazard met (above none) | Compromised |
 
 **Nothing moves yet.** No stake is held in escrow, so paying a "return" would mint credits. NOR-507 adds escrow at commissioning, and a final settle step paying `stake_returned` once per mission.
 
@@ -120,12 +120,12 @@ The tier comes from the route machine (placeholder, NOR-520) and is signed into 
 **summary**
 * mission_id (the idempotency key), season_id, mission_def_id
 * tier, reason
-* resolved_at, rounded down to the Helios day
+* resolved_day: the season's Helios day it resolved on (not an exact time)
 * the nodes visited
 
 **facts**: at most 5 `{ source: met | told | shown | lived, fact }`. Each is one of the run's attested facts, never invented:
-* Ordered as hazards met, then hazards told (strongest severity first), then the rest in attestation order.
-* As many as the tier yields. Failure tiers write only the worst hazard met.
+* Ordered as hazards met, then hazards told (strongest severity first), then the rest in attestation order. A hazard of severity none ranks with the rest.
+* As many as the tier yields. Failure tiers write only the worst hazard met above none (their one "attested negative fact", spec §5), or nothing.
 
 It holds no player id, no `player_ref` and no attestation ref. The host finds the attestation by mission id, so the graph cannot join a run to its listings.
 

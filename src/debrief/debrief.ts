@@ -55,7 +55,7 @@ export class Debrief {
     const { commissioned } = this.ends(events);
     if (commissioned.season_id !== this.deps.season_id) return;
     const att = this.held(s.mission_id, commissioned.player_id) ?? this.attest(events);
-    this.deps.graph.write(graphWrite(att, events));
+    this.deps.graph.write(graphWrite(att, events, this.deps.season));
   }
 
   /** The run's attestation, for its owner only. */

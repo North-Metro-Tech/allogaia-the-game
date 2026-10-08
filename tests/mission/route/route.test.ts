@@ -304,6 +304,16 @@ describe('the resolution hook', () => {
     expect(seen).toEqual(['msn_hook000001:1']); // once, with the payout already in the stash
   });
 
+  it('settles a run that resolves inside the tick in that same tick, visiting runs in id order', () => {
+    const seen: string[] = [];
+    const x = setup(undefined, true, { onResolved: (s) => seen.push(s.mission_id) });
+    for (const id of ['msn_hookbbb001', 'msn_hookaaa001']) x.svc.commission(req(id)); // both park at their first checkpoint
+    x.clock.t = x.svc.get('msn_hookbbb001').checkpoint!.hold_until; // missed check-ins: both withdraw inside the next tick
+    x.svc.tick();
+    expect(seen).toEqual(['msn_hookaaa001', 'msn_hookbbb001']);
+    expect(x.stashStore.read('player_aaron').filter((e) => e.type === 'credited')).toHaveLength(2);
+  });
+
   it('is retried on the next tick when it throws, and the run is settled only once it succeeds', () => {
     const failed: string[] = [];
     let calls = 0;

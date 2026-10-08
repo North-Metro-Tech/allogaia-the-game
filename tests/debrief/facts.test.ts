@@ -81,21 +81,31 @@ describe('the facts a run attests', () => {
 
   it('ignore refusals, other missions, other players, other tools and anything after the head', () => {
     const s = playedRun(stack());
+    const all = [...s.dmLog.all()];
     const head = s.dmLog.head();
-    s.call('query_environment', { mission_id: MINE, aspect: 'locals' }); // after resolution: refused, and after the head anyway
-    const before = runFacts(s.routeStore.read(MINE), ownEntries(s.dmLog.all(), MINE, s.dmLog.playerRef(PLAYER), head), season);
-    const all = s.dmLog.all();
-    const other = (e: DmEntryT, over: Partial<DmEntryT>) => ({ ...e, ...over });
+    const own = () => runFacts(s.routeStore.read(MINE), ownEntries(all, MINE, s.dmLog.playerRef(PLAYER), head), season);
+    const before = own();
+    // Distinct content, placed before the head: only the filters can keep these out.
     const query = all.find((e) => e.call.tool === 'query_environment')!;
-    const forged = [
-      ...all,
-      other(query, { ok: false }),
-      other(query, { player_ref: 'f'.repeat(64) }),
-      other(query, { mission_id: 'msn_other000001' }),
-    ];
-    // ownEntries filters by owner and mission; runFacts skips what is not ok.
-    expect(runFacts(s.routeStore.read(MINE), ownEntries(forged, MINE, s.dmLog.playerRef(PLAYER), head), season)).toEqual(before);
-    expect(runFacts(s.routeStore.read(MINE), [other(query, { ok: false }), other(all.find((e) => e.call.tool === 'recommend_branch')!, {})], season)).toEqual(runFacts(s.routeStore.read(MINE), [], season));
+    const planted = (over: Partial<DmEntryT>, node: string) => ({ ...query, ...over, context: { ...query.context!, node_id: node } });
+    all.splice(0, 0, planted({ ok: false }, 'node_refused01'), planted({ player_ref: 'f'.repeat(64) }, 'node_otherplayer'), planted({ mission_id: 'msn_other000001' }, 'node_othermission'));
+    expect(own()).toEqual(before);
+    // Only look and query answers are sources: a recommendation's logged result carries no facts.
+    expect(runFacts(s.routeStore.read(MINE), [all.find((e) => e.call.tool === 'recommend_branch')!], season)).toEqual(runFacts(s.routeStore.read(MINE), [], season));
+  });
+
+  it('keep one run apart from another run of the same player, sharing one DM log', () => {
+    const s = playedRun(stack());
+    s.wait(1);
+    playedRun(s, MET); // later, so its conditions and answers differ
+    s.wait(1);
+    const strict = s.dmLog.all().filter((e) => e.mission_id === MET && e.player_ref === s.dmLog.playerRef(PLAYER));
+    const att = s.debrief.attestation(MET, PLAYER)!;
+    expect(att.facts).toEqual(runFacts(s.routeStore.read(MET), strict.filter((e) => e.seq <= s.dmLog.all().find((x) => x.hash === att.dm_log_head)!.seq), season));
+    expect(att.facts).not.toEqual(s.debrief.attestation(MINE, PLAYER)!.facts);
+    s.call('draft_intel_listing', { mission_id: MINE, claims: [{ kind: 'observation', node_id: 'node_drift_market', time_of_day: 'day', weather: 'clear', claim: { intel_class: 'environment', hazard_code: 'sandstorm', severity: 'high' } }], ask_price: 30, bond: 0 });
+    expect(s.debrief.draft(MINE, PLAYER)).not.toBeNull();
+    expect(s.debrief.draft(MET, PLAYER)).toBeNull();
   });
 
   it('refuse a log that does not hold the head, or a logged result that does not parse', () => {
