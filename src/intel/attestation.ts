@@ -94,7 +94,7 @@ export function checkProvenance(packet: PacketT, attestation: unknown, oracleKey
 }
 
 /** What a claim is about. Two claims on the same subject that differ contradict each other. */
-function subject(f: FactT): string {
+export function subject(f: FactT): string {
   switch (f.intel_type) {
     case 'location':
       return f.body.node_id;
