@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Attestation, attestationRef, subject, type AttestationT } from '../intel/attestation';
 import { Hex64, sha256 } from '../intel/keys';
-import { factOf, INTEL_TYPES, Packet, packetId, type IntelType, type PacketT } from '../intel/packet';
+import { encodePacket, factOf, INTEL_TYPES, Packet, packetId, type IntelType, type PacketT } from '../intel/packet';
 import { MissionError } from '../mission/errors';
 import { PlayerId } from '../mission/route/events';
 import type { StreamKey } from '../mission/store';
@@ -115,9 +115,14 @@ export function feeOf(price: number, feeBps: number): number {
   return Math.floor((price * feeBps + 9999) / 10000);
 }
 
-/** Content address of a bundle: the same packets make the same listing, whatever order they came in. Fits `Ids.listing`. */
-export function listingIdOf(packetIds: readonly string[]): string {
-  return `lst_${sha256(canonical([...packetIds].sort())).slice(0, 26)}`;
+/**
+ * The public id of a bundle: a hash of its signed wire packets, signatures included. A hash of
+ * the unsigned fields would let a buyer test guessed claims against it without paying (the claim
+ * space is small); nobody but the seller can make the signatures. The same packets make the same
+ * listing, in any order. Fits `Ids.listing`.
+ */
+export function listingIdOf(wires: readonly string[]): string {
+  return `lst_${sha256(canonical([...wires].sort())).slice(0, 26)}`;
 }
 
 /** A hazard bundle is one class; other types have none. */
@@ -154,7 +159,7 @@ export function check(s: MarketState, e: MarketEventT): string | null {
       if (held.owner !== e.seller) return 'seller does not own the run';
       if (s.listings.has(e.listing_id)) return `listing ${e.listing_id} listed twice`;
       const ids = e.packets.map((x) => packetId(x.packet));
-      if (e.listing_id !== listingIdOf(ids)) return 'listing id is not the hash of its packets';
+      if (e.listing_id !== listingIdOf(e.packets.map((x) => encodePacket(x.packet)))) return 'listing id is not the hash of its packets';
       if (ids.some((id, i) => i > 0 && ids[i - 1]! >= id)) return 'packets not sorted by id, or repeated';
       const subjects = new Set(e.packets.map((x) => subject(factOf(x.packet))));
       if (subjects.size !== e.packets.length) return 'two packets on one subject';

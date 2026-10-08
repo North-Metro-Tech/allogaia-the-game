@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { feeOf, foldMarket, listingIdOf, type MarketEventT } from '../../src/broker/market';
 import type { MissionError } from '../../src/mission/errors';
 import { Ids } from '../../src/protocol/ids';
-import { BUYER, OTHER, opened, RUN, SEASON, SELLER, wire } from './helpers';
+import { attestationRef } from '../../src/intel/attestation';
+import { encodePacket, packetId, readPacket } from '../../src/intel/packet';
+import { canonical } from '../../src/protocol/canonical';
+import { stranger } from '../intel/fixtures';
+import { BUYER, OTHER, opened, run, RUN, SEASON, SELLER, wire } from './helpers';
 
 describe('fee', () => {
   it.each([
@@ -34,10 +38,24 @@ describe('fee', () => {
 
 describe('listing id', () => {
   it('is the same for the same packets in any order, and fits the protocol', () => {
-    const ids = ['pkt_bbbbbbbb', 'pkt_aaaaaaaa', 'pkt_cccccccc'];
-    expect(listingIdOf(ids)).toBe(listingIdOf([...ids].reverse()));
-    expect(Ids.listing.safeParse(listingIdOf(ids)).success).toBe(true);
-    expect(listingIdOf(ids.slice(1))).not.toBe(listingIdOf(ids));
+    const r = run();
+    const wires = [wire(RUN.predator, r.ref), wire(RUN.mould, r.ref)];
+    expect(listingIdOf(wires)).toBe(listingIdOf([...wires].reverse()));
+    expect(Ids.listing.safeParse(listingIdOf(wires)).success).toBe(true);
+    expect(listingIdOf(wires.slice(1))).not.toBe(listingIdOf(wires));
+  });
+
+  it('cannot be recomputed from a guessed claim: it covers the seller\'s signatures', () => {
+    const m = opened();
+    const listed = m.broker.list(SELLER, { packets: [wire(RUN.warning, m.ref)], price: 500 });
+    if (!listed.ok) throw new Error(listed.reason);
+    // Everything but the signature is public or guessable (one cheap purchase gives the envelope; the claim space is small).
+    const guessed = readPacket(wire(RUN.warning, m.ref), () => {});
+    if (!guessed.ok) throw new Error(guessed.reason);
+    const { sig: _sig, ...unsigned } = guessed.packet;
+    expect(listed.listing.listing_id).not.toBe(listingIdOf([guessed.packet_id]));
+    expect(listed.listing.listing_id).not.toBe(listingIdOf([canonical(unsigned)]));
+    expect(listed.listing.listing_id).toBe(listingIdOf([wire(RUN.warning, m.ref)])); // only the signed bytes reproduce it
   });
 });
 
@@ -80,6 +98,20 @@ describe('a stored log that breaks a rule is corrupt', () => {
     ['a listing by someone who does not own the run', () => edit('listed', (e) => (e.seller = OTHER)), /does not own/],
     ['a listing whose id is not its packets', () => edit('listed', (e) => (e.listing_id = 'lst_aaaaaaaa')), /hash of its packets/],
     ['a second listing of the same packets', () => renumber([...log.slice(0, 3), log[2]!]), /listed twice/],
+    ['an attestation held twice', () => renumber([log[0]!, log[0]!, ...log.slice(1)]), /held twice/],
+    ['an attestation from another season', () => edit('attested', (e) => ((e.attestation.season_id = 'ssn_other0001'), (e.ref = attestationRef(e.attestation)))), /attestation from another season/],
+    ['packets out of order', () => edit('listed', (e) => e.packets.reverse()), /not sorted/],
+    ['a packet signed by someone other than the run\'s author', () => edit('listed', (e) => {
+      e.packets[0].packet.author_key = stranger.publicKey;
+      e.packets.sort((a: any, b: any) => (packetId(a.packet) < packetId(b.packet) ? -1 : 1));
+      e.listing_id = listingIdOf(e.packets.map((x: any) => encodePacket(x.packet)));
+    }), /another run/],
+    ['a second listing from the same run, type and class', () => {
+      const second = structuredClone(log[at('listed')]!) as any;
+      second.packets = second.packets.slice(0, 1);
+      second.listing_id = listingIdOf([encodePacket(second.packets[0].packet)]);
+      return renumber([...log.slice(0, 3), second]);
+    }, /already listed this type and class/],
     ['a sale at another price', () => edit('bought', (e) => (e.price = 49)), /listing price/],
     ['a fee above the price', () => edit('bought', (e) => (e.fee = 51)), /fee above price/],
     ['a seller buying their own listing', () => edit('bought', (e) => (e.buyer = SELLER)), /own listing/],

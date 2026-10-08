@@ -329,6 +329,24 @@ describe('rate limits', () => {
     expect(m.broker.buy(BUYER, buyReq(id)).ok).toBe(true);
   });
 
+  it('cover list and browse too, each in its own bucket', () => {
+    const m = opened({ config: { limits: { list: 2, browse: 2 } } });
+    const listing = { packets: [wire(RUN.heat, m.ref)], price: 5 };
+    expect(m.broker.list(SELLER, 'junk')).toMatchObject({ reason: 'invalid_request' });
+    expect(m.broker.list(SELLER, listing).ok).toBe(true);
+    const before = m.events().length;
+    expect(m.broker.list(SELLER, { packets: [wire(RUN.warning, m.ref)], price: 5 })).toMatchObject({ ok: false, reason: 'rate_limited' });
+    expect(m.events().length).toBe(before);
+    expect(m.broker.browse(BUYER).ok).toBe(true);
+    expect(m.broker.browse(BUYER).ok).toBe(true);
+    expect(m.broker.browse(BUYER)).toMatchObject({ ok: false, reason: 'rate_limited' });
+    expect(m.broker.browse(OTHER).ok).toBe(true); // another account
+    expect(m.broker.browse(SELLER).ok).toBe(true); // the seller's list calls are another bucket
+    m.clock.t += 3_600_000;
+    expect(m.broker.list(SELLER, { packets: [wire(RUN.warning, m.ref)], price: 5 }).ok).toBe(true);
+    expect(m.broker.browse(BUYER).ok).toBe(true);
+  });
+
   it('leave the host\'s trusted calls alone', () => {
     const m = market({ config: { limits: { list: 1, browse: 1, buy: 1 } } });
     for (let i = 0; i < 5; i++) m.broker.fund(BUYER, 1, `grant:${i}`);

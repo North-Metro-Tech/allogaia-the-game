@@ -78,6 +78,7 @@ All times are milliseconds on the game clock. Packet `issued_at` and attestation
 * Returns open listings in the order they were listed, without the caller's own.
 * Each `ListingView` holds: id, type, hazard class, nodes, claim count, price, `own_run_match` (`mismatch` if any claim in the bundle disagrees with the seller's run), `observed_at` (the run's `resolved_at`) and `listed_at`.
 * A view never shows the seller, the packet ids, the author key, the attestation ref, the bodies, the colour or `issued_at`. Any of these would let a buyer confirm what they have not paid for, or identify the seller.
+* The `listing_id` is a hash of the signed wire packets, signatures included. A hash of the unsigned fields would let a buyer test guessed claims against it for free, because the claim space is small (tested).
 
 **`buy(buyer, { listing_id, mission_id, max_price })` → `Receipt`**
 * A purchase is once per buyer, mission and listing.
@@ -162,6 +163,7 @@ These are the four broker rules that NOR-502 left open:
 * The same calls on the same clock produce the same events and the same snapshot. With `FileEventStore` they also produce a byte-identical `<season_id>.jsonl` (tested).
 * This holds for four reasons: ids are content hashes, Ed25519 is deterministic, maps keep log order, and the broker never reads the wall clock or a random source (a test scans the source). Seeding keys and bot order is the harness's job.
 * `FileEventStore` gives one fsync per append, torn-tail recovery and a writer lock. A season's file is its archive.
+* `FileEventStore` re-reads and re-validates the whole season stream on every append. Cost grows with the season, which is fine for playtests and archives. Large sim runs should use `MemoryEventStore`. If file-backed throughput matters later, a store that keeps its tail offset in memory fixes it.
 * Loading a log that breaks a ledger rule fails with `log_corrupt`. That covers overdrafts, sequence gaps, non-owner listings and repeated sales. The log is not hash-chained, so an edit that keeps every rule (such as a changed colour) is not detected. Anchoring the log is planned for M6.
 
 ## For the next issues
@@ -171,6 +173,7 @@ These are the four broker rules that NOR-502 left open:
   * `buy` maps to `buy_intel`, which reads each packet and maps hazard bodies to `ClaimV1`.
   * Broker refusals map to the Gate's public error codes in `gate.ts`.
   * One draft (up to 12 claims, any mix of classes) publishes as one listing per class present.
+  * A draft must not repeat a subject: the broker refuses hedged severities as `duplicate_claim`. The Gate should refuse such drafts at `draft_intel_listing`.
 * **NOR-514:** the attestation's facts must cover everything the Gate lets a run draft (`grant.observed` plus the run's `met`). Otherwise an allowed draft fails `claim_not_attested`.
 * **NOR-507:** reputation and the passport are built from `snapshot()`. Count distinct buyers, not sales: `mission_id` is not verified here, so one buyer can buy again under another mission (paying each time).
 

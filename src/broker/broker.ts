@@ -317,7 +317,7 @@ export class Broker {
     if (!held) return fail('unknown_attestation');
     if (held.owner !== seller) return fail('not_owner');
 
-    const listing_id = listingIdOf([...ids]);
+    const listing_id = listingIdOf(packets.map(encodePacket));
     const existing = this.state.listings.get(listing_id);
     if (existing) return existing.price === parsed.data.price ? { ok: true, listing: this.view(existing), replayed: true } : fail('already_listed');
 
