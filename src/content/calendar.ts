@@ -42,6 +42,11 @@ export interface Season {
   solarStormChance: number;
 }
 
+/** When the game season ends: one Helios year after it starts. Its intel market closes then. */
+export function seasonEndsAt(season: Season): number {
+  return season.start + HELIOS_DAYS_PER_YEAR * HELIOS_DAY_MS;
+}
+
 export function heliosDay(season: Season, t: number): number {
   return Math.floor((t - season.start) / HELIOS_DAY_MS);
 }
