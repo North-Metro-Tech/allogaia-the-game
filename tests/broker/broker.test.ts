@@ -247,6 +247,15 @@ describe('attesting', () => {
     expect(m.rejects.at(-1)).toMatchObject({ op: 'attest', reason });
   });
 
+  it('tells the host which attestation it holds for a mission, and never a client', () => {
+    const m = market();
+    const r = run();
+    expect(m.broker.attestation('msn_hollow0001')).toBeNull();
+    m.broker.attest(r.att, SELLER);
+    expect(m.broker.attestation('msn_hollow0001')).toEqual({ ref: r.ref, owner: SELLER, attestation: r.att });
+    expect(Object.keys(m.broker.client(SELLER))).not.toContain('attestation');
+  });
+
   it('gives a run one owner and a mission one attestation', () => {
     const m = market();
     m.broker.attest(run().att, SELLER);

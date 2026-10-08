@@ -15,7 +15,7 @@ The broker proves that a claim came from a real run that saw it. It never judges
 
 | Caller | Methods |
 |---|---|
-| Host only (trusted) | `fund`, `attest`, `snapshot`, `client` |
+| Host only (trusted) | `fund`, `attest`, `attestation`, `snapshot`, `client` |
 | Per account | `list`, `browse`, `buy`, `balance` |
 
 Per-account methods take an account the host has already authenticated. Give each player or bot only its own `broker.client(account)`; a bot must never hold the `Broker`.
@@ -77,7 +77,7 @@ All times are milliseconds on the game clock. Packet `issued_at` and attestation
 **`browse(account, { intel_type?, intel_class?, node_id? })` → `{ listings }`**
 * Returns open listings without the caller's own, ordered by listing id. Ordering by listing time would place one seller's listings side by side.
 * Each `ListingView` holds: id, type, hazard class, nodes, claim count, price, `own_run_match` (`mismatch` if any claim in the bundle disagrees with the seller's run), `observed_at` (the run's `resolved_at`) and `listed_at`.
-* Both times are rounded down to the Helios day (`SHOWN_TIME_BUCKET_MS`). An exact `resolved_at` is shared by every listing from one run, so it would link them, and after one purchase it would tie them to the seller. Listings from one run can still be partly linked by their nodes; full unlinkability is not a v0 goal.
+* Both times are rounded down to a bucket one Helios day long (`SHOWN_TIME_BUCKET_MS`, 5 h 40 m). An exact `resolved_at` is shared by every listing from one run, so it would link them, and after one purchase it would tie them to the seller. Listings from one run can still be partly linked by their nodes; full unlinkability is not a v0 goal.
 * A view never shows the seller, the packet ids, the author key, the attestation ref, the bodies, the colour or `issued_at`. Any of these would let a buyer confirm what they have not paid for, or identify the seller.
 * The `listing_id` is a hash of the signed wire packets, signatures included. A hash of the unsigned fields would let a buyer test guessed claims against it for free, because the claim space is small (tested).
 
@@ -92,8 +92,11 @@ All times are milliseconds on the game clock. Packet `issued_at` and attestation
   6. `self_purchase`
   7. `price_above_max`
   8. `insufficient_credits`
-* The receipt holds the price, the fee, the buyer's current balance, `observed_at` (rounded down to the Helios day), and `packets`: the seller's signed wire bytes. Run each one through `readPacket` before use.
+* The receipt holds the price, the fee, the buyer's current balance, `observed_at` (rounded down to a Helios-day-long bucket), and `packets`: the seller's signed wire bytes. Run each one through `readPacket` before use.
 * The receipt never names the seller.
+
+**`attestation(missionId)`** (trusted)
+* The attestation held for a mission, with its ref and owner, or null. The debrief uses it so a run is attested once.
 
 **`balance(account)`, `snapshot()`, `client(account)`**
 * `balance` returns 0 for an unknown account.
@@ -175,7 +178,7 @@ These are the four broker rules that NOR-502 left open:
   * Broker refusals map to the Gate's public error codes in `gate.ts`.
   * One draft (up to 12 claims, any mix of classes) publishes as one listing per class present.
   * A draft must not repeat a subject: the broker refuses hedged severities as `duplicate_claim`. The Gate should refuse such drafts at `draft_intel_listing`.
-* **NOR-514:** the attestation's facts must cover everything the Gate lets a run draft (`grant.observed` plus the run's `met`). Otherwise an allowed draft fails `claim_not_attested`.
+* **NOR-514 (done):** the debrief builds the attestation and holds it here at resolution; its facts cover everything the Gate lets a run draft (tested). See `src/debrief/README.md`.
 * **NOR-507:** reputation and the passport are built from `snapshot()`. Count distinct buyers, not sales: `mission_id` is not verified here, so one buyer can buy again under another mission (paying each time).
 
 **Not built here:**

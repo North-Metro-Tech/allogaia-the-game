@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { HELIOS_DAY_MS } from '../content/calendar';
 import { NodeId } from '../content/world';
-import { checkProvenance, PROVENANCE_FAILURES, readAttestation, subject } from '../intel/attestation';
+import { checkProvenance, PROVENANCE_FAILURES, readAttestation, subject, type AttestationT } from '../intel/attestation';
 import { PublicKey } from '../intel/keys';
 import { DROP_REASONS, encodePacket, factOf, INTEL_TYPES, packetId, readPacket, type IntelType, type PacketDrop, type PacketT } from '../intel/packet';
 import { MissionError } from '../mission/errors';
@@ -54,7 +54,7 @@ import {
 /** How far ahead of the broker's clock a packet may be dated. */
 export const MAX_CLOCK_SKEW_MS = 60_000;
 /**
- * Times a buyer sees are rounded down to this (one Helios day). An exact time is a fingerprint:
+ * Times a buyer sees are rounded down to a bucket this long (one Helios day). An exact time is a fingerprint:
  * every listing from one run shares its `resolved_at`, so it would link them to each other and,
  * after one purchase, to the seller.
  */
@@ -144,9 +144,9 @@ export interface ListingView {
   price: number;
   /** The worst across the bundle: `mismatch` if any claim disagrees with the seller's own run. */
   own_run_match: 'match' | 'mismatch';
-  /** When the run resolved (the attestation's `resolved_at`), never the seller's own date. Rounded down to `SHOWN_TIME_BUCKET_MS`. */
+  /** When the run resolved (the attestation's `resolved_at`), never the seller's own date. Rounded down to a `SHOWN_TIME_BUCKET_MS` bucket. */
   observed_at: number;
-  /** Rounded down to `SHOWN_TIME_BUCKET_MS`. */
+  /** Rounded down to a `SHOWN_TIME_BUCKET_MS` bucket. */
   listed_at: number;
 }
 
@@ -273,6 +273,13 @@ export class Broker {
       buy: (req) => this.buy(account, req),
       balance: () => this.balance(account),
     };
+  }
+
+  /** The attestation held for a mission, or null (host only: it is the seller's whole run). */
+  attestation(missionId: string): { ref: string; owner: string; attestation: AttestationT } | null {
+    const ref = this.state.missions.get(missionId);
+    const held = ref === undefined ? undefined : this.state.attestations.get(ref);
+    return ref !== undefined && held ? { ref, owner: held.owner, attestation: held.attestation } : null;
   }
 
   balance(account: string): number {

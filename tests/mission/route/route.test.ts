@@ -22,7 +22,7 @@ const season: Season = { start: Date.UTC(2026, 9, 6), seed: 'season-1-seed', sol
 const FULL = { survivability: 5, firepower: 5, charisma: 5, resistance: 5, utility: 5 };
 const approve = (n: number) => ({ kind: 'player_approval' as const, approval_id: `apr_test${String(n).padStart(4, '0')}` });
 
-function setup(store = new MemoryEventStore<RouteEventT, NewRouteEvent>(RouteEvent), withStash = true, deps: Pick<RouteDeps, 'config' | 'onError'> = {}) {
+function setup(store = new MemoryEventStore<RouteEventT, NewRouteEvent>(RouteEvent), withStash = true, deps: Pick<RouteDeps, 'config' | 'onError' | 'onResolved'> = {}) {
   const clock = { t: season.start + 30 * 60 * 1000 }; // daytime
   const stashStore = new MemoryEventStore<StashEventT, NewStashEvent>(StashEvent);
   const stash = new StashService({ store: stashStore, world, now: () => clock.t });
@@ -289,6 +289,48 @@ describe('kit, counters and the pack', () => {
     for (let i = 0; i < 3; i++) after.svc.tick();
     expect(store.reads.get('msn_settle0002')).toBeUndefined();
     expect(credits()).toHaveLength(1);
+  });
+});
+
+describe('the resolution hook', () => {
+  it('runs from tick only, after the payout, never inside the call that resolved the run', () => {
+    const seen: string[] = [];
+    const x = setup(undefined, true, { onResolved: (s) => seen.push(`${s.mission_id}:${x.stashStore.read('player_aaron').filter((e) => e.type === 'credited').length}`) });
+    x.svc.commission(req('msn_hook000001'));
+    x.svc.decide('msn_hook000001', kind('withdraw')(x.svc.get('msn_hook000001'))!, approve(1)); // resolves the run
+    expect(seen).toEqual([]);
+    x.svc.tick();
+    x.svc.tick();
+    expect(seen).toEqual(['msn_hook000001:1']); // once, with the payout already in the stash
+  });
+
+  it('settles a run that resolves inside the tick in that same tick, visiting runs in id order', () => {
+    const seen: string[] = [];
+    const x = setup(undefined, true, { onResolved: (s) => seen.push(s.mission_id) });
+    for (const id of ['msn_hookbbb001', 'msn_hookaaa001']) x.svc.commission(req(id)); // both park at their first checkpoint
+    x.clock.t = x.svc.get('msn_hookbbb001').checkpoint!.hold_until; // missed check-ins: both withdraw inside the next tick
+    x.svc.tick();
+    expect(seen).toEqual(['msn_hookaaa001', 'msn_hookbbb001']);
+    expect(x.stashStore.read('player_aaron').filter((e) => e.type === 'credited')).toHaveLength(2);
+  });
+
+  it('is retried on the next tick when it throws, and the run is settled only once it succeeds', () => {
+    const failed: string[] = [];
+    let calls = 0;
+    const x = setup(undefined, true, {
+      onError: (id) => failed.push(id),
+      onResolved: () => {
+        if (++calls === 1) throw new Error('debrief unavailable');
+      },
+    });
+    x.svc.commission(req('msn_hook000002'));
+    drive(x, 'msn_hook000002', kind('withdraw'));
+    x.svc.tick();
+    x.svc.tick();
+    x.svc.tick();
+    expect(failed).toEqual(['msn_hook000002']);
+    expect(calls).toBe(2);
+    expect(x.stashStore.read('player_aaron').filter((e) => e.type === 'credited')).toHaveLength(1);
   });
 });
 

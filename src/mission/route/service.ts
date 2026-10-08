@@ -8,7 +8,7 @@ import { MissionError } from '../errors';
 import { commit, seedFor } from '../resolver';
 import type { EventStore } from '../store';
 import type { StashService } from '../../stash/stash';
-import { Kit, Loadout, PlayerId, StandingOrders, type BranchT, type NewRouteEvent, type RouteAuthorityT, type RouteEventT, type StandingOrdersT } from './events';
+import { Kit, Loadout, MissionDefId, PlayerId, StandingOrders, type BranchT, type NewRouteEvent, type RouteAuthorityT, type RouteEventT, type StandingOrdersT } from './events';
 import { add, advance, decide, exitsAt, fold, packCapacity, units, type RouteContext, type RouteState } from './machine';
 
 export interface RouteConfig {
@@ -23,7 +23,7 @@ export const Departure = z.union([z.literal('now'), z.strictObject({ time_of_day
 
 export const MissionRequest = z.strictObject({
   mission_id: Ids.mission,
-  mission_def_id: z.string().regex(/^mdef_[a-z0-9_]{2,40}$/),
+  mission_def_id: MissionDefId,
   season_id: Ids.season,
   player_id: PlayerId,
   stake: z.int().min(0),
@@ -48,6 +48,12 @@ export interface RouteDeps {
   onEvent?: (e: RouteEventT) => void;
   /** A mission `tick` could not advance. Without it, `tick` throws once every other mission has been advanced. */
   onError?: (missionId: string, err: unknown) => void;
+  /**
+   * Called once a resolved run's payout has landed, from `tick` only, so never inside a Gate call.
+   * Must be idempotent: if it throws, the run stays unsettled and the next tick calls it again
+   * (NOR-514: the debrief attests the run and writes its graph update here).
+   */
+  onResolved?: (s: RouteState) => void;
 }
 
 /** Runs route missions from their event logs; holds no state of its own beyond a cache, so restarts resume from the logs. */
@@ -119,12 +125,17 @@ export class RouteMissionService {
   tick(): RouteState[] {
     const live: RouteState[] = [];
     const failed: unknown[] = [];
-    for (const id of this.deps.store.missionIds()) {
+    // Sorted, so runs that settle in one tick do so in the same order on every filesystem (determinism, NOR-508).
+    for (const id of [...this.deps.store.missionIds()].sort()) {
       if (this.settled.has(id)) continue;
       try {
         const s = this.get(id);
         if (s.status === 'resolved') this.settle(s);
-        else live.push(this.step(id));
+        else {
+          const next = this.step(id);
+          live.push(next);
+          if (next.status === 'resolved') this.settle(next);
+        }
       } catch (err) {
         failed.push(err);
         this.deps.onError?.(id, err);
@@ -140,13 +151,20 @@ export class RouteMissionService {
     if (!due.length) return s;
     this.write(missionId, s.seq, due);
     const next = this.get(missionId);
-    if (next.status === 'resolved') this.settle(next);
+    // The payout only: settling (the debrief) waits for `tick`, outside whatever call resolved the run.
+    if (next.status === 'resolved') this.payout(next);
     return next;
   }
 
   /** Loot and unused counters go home whatever the outcome (loot-and-crafting.md §7). Idempotent. */
-  private settle(s: RouteState): void {
+  private payout(s: RouteState): void {
     this.deps.stash?.settle(s.player_id, s.mission_id, add(s.loot, s.kit));
+  }
+
+  /** Payout, then the resolution hook; cached as settled only once both have landed. Idempotent. */
+  private settle(s: RouteState): void {
+    this.payout(s);
+    this.deps.onResolved?.(s);
     this.settled.add(s.mission_id);
   }
 
