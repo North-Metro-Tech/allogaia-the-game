@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { HELIOS_DAY_MS } from '../content/calendar';
 import { NodeId } from '../content/world';
-import { checkProvenance, PROVENANCE_FAILURES, readAttestation, subject } from '../intel/attestation';
+import { checkProvenance, PROVENANCE_FAILURES, readAttestation, subject, type AttestationT } from '../intel/attestation';
 import { PublicKey } from '../intel/keys';
 import { DROP_REASONS, encodePacket, factOf, INTEL_TYPES, packetId, readPacket, type IntelType, type PacketDrop, type PacketT } from '../intel/packet';
 import { MissionError } from '../mission/errors';
@@ -273,6 +273,13 @@ export class Broker {
       buy: (req) => this.buy(account, req),
       balance: () => this.balance(account),
     };
+  }
+
+  /** The attestation held for a mission, or null (host only: it is the seller's whole run). */
+  attestation(missionId: string): { ref: string; owner: string; attestation: AttestationT } | null {
+    const ref = this.state.missions.get(missionId);
+    const held = ref === undefined ? undefined : this.state.attestations.get(ref);
+    return ref !== undefined && held ? { ref, owner: held.owner, attestation: held.attestation } : null;
   }
 
   balance(account: string): number {

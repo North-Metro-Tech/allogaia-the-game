@@ -17,6 +17,8 @@ const base = { seq: z.int().min(1), mission_id: Ids.mission, at };
 const hex64 = z.string().regex(/^[0-9a-f]{64}$/);
 
 export const RISK = ['low', 'medium', 'high'] as const;
+export const RESOLUTION_REASONS = ['objective_reached', 'withdrew', 'deadline', 'overwhelmed'] as const;
+export const MissionDefId = z.string().regex(/^mdef_[a-z0-9_]{2,40}$/);
 export const BRANCH_KINDS = ['continue', 'return', 'backtrack', 'detour', 'withdraw'] as const;
 export const BranchId = z.string().regex(/^br_[a-z0-9]{2,16}$/);
 
@@ -78,7 +80,7 @@ export const RouteEvent = z.discriminatedUnion('type', [
     type: z.literal('mission_commissioned'),
     season_id: Ids.season,
     player_id: PlayerId,
-    mission_def_id: z.string().regex(/^mdef_[a-z0-9_]{2,40}$/),
+    mission_def_id: MissionDefId,
     stake: z.int().min(0),
     loadout: Loadout,
     /** Counters packed from the player's stash; they share the pack with loot (loot-and-crafting.md §4). */
@@ -110,7 +112,7 @@ export const RouteEvent = z.discriminatedUnion('type', [
   z.strictObject({
     ...base,
     type: z.literal('mission_resolved'),
-    reason: z.enum(['objective_reached', 'withdrew', 'deadline', 'overwhelmed']),
+    reason: z.enum(RESOLUTION_REASONS),
     tier: z.enum(OUTCOME_TIERS),
     seed: hex64,
     /** Kept whatever the outcome: failure still brings home what was found (loot-and-crafting.md §7). */

@@ -89,6 +89,6 @@ ADR-CG-016 left the choice to NOR-502.
 ## Left to later issues
 
 * ~~Broker policy (NOR-503)~~ **Decided in `src/broker/README.md`:** `issued_at` more than 60 s ahead is refused; one listing per run, type and hazard class; the market closes with the season; `unchecked` claims are refused and `mismatch` claims are listed and flagged.
-* Building the attestation from the DM log and the mission log (NOR-514).
+* ~~Building the attestation (NOR-514)~~ **Done:** `src/debrief/README.md` lists what each fact type comes from. Event facts are the weather on the days the run arrived somewhere.
 * The passport fields built from these checks (NOR-507).
 * Reading `colour` through the quarantined reader (NOR-505).
