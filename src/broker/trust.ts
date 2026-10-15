@@ -23,7 +23,7 @@ export interface TrustConfig {
   minStakeBps: number;
   /** Reputation halves over this much game time. */
   halfLifeMs: number;
-  /** Per distinct buyer of a listing, per listing fully staked, per corroborated claim, per slash (subtracted). */
+  /** Per 100 credits paid by distinct buyers, per 100 credits staked (up to the price), per corroborated claim, per slash (subtracted). */
   weights: { sale: number; stake: number; corroboration: number; slash: number };
 }
 
@@ -42,21 +42,27 @@ export const minStake = (price: number, bps: number) => Math.floor((price * bps 
 
 const decay = (age: number, halfLife: number) => 0.5 ** (Math.max(0, age) / halfLife);
 
-/** What other players' attested runs say about one claim. The seller's own runs never count. */
-export function witnessesOf(s: MarketState, p: PacketT, seller: string): { corroboration: number; organic: number } {
+/**
+ * What other players' attested runs say about one claim. The seller's runs never count, nor the
+ * viewer's: a buyer must not learn whether a claim matches their own run before paying.
+ */
+export function witnessesOf(s: MarketState, p: PacketT, seller: string, viewer: string | null = null): { corroboration: number; organic: number } {
   const f = factOf(p);
   const body = canonical(f.body);
   const agree = new Set<string>();
   const differ = new Set<string>();
   for (const w of s.witnesses.get(witnessKey(f)) ?? []) {
-    if (w.owner === seller) continue;
+    if (w.owner === seller || w.owner === viewer) continue;
     (w.body === body ? agree : differ).add(w.owner);
   }
   return { corroboration: agree.size, organic: differ.size };
 }
 
+/** Reputation's money terms count per this many credits, so many cheap listings or sybil buyers buy little. */
+export const REPUTATION_UNIT = 100;
+
 /**
- * A seller's reputation at `now`: recent buyers, stake bonded and claims other runs
+ * A seller's reputation at `now`: what distinct buyers paid, stake bonded and claims other runs
  * corroborate, less recent slashes, each weighted by how long ago it happened.
  * A slashed listing earns nothing. Rounded to an integer; can be negative.
  */
@@ -74,7 +80,9 @@ export function reputationOf(s: MarketState, seller: string, now: number, cfg: T
       continue;
     }
     const corroborated = l.packets.filter((x) => witnessesOf(s, x.packet, seller).corroboration > 0).length;
-    score += decay(now - l.listed_at, cfg.halfLifeMs) * (w.sale * (buyers.get(l.listing_id)?.size ?? 0) + w.stake * Math.min(1, l.stake / l.price) + w.corroboration * corroborated);
+    const paid = (buyers.get(l.listing_id)?.size ?? 0) * l.price;
+    const bonded = Math.min(l.stake, l.price);
+    score += decay(now - l.listed_at, cfg.halfLifeMs) * ((w.sale * paid + w.stake * bonded) / REPUTATION_UNIT + w.corroboration * corroborated);
   }
   return Math.round(score);
 }
@@ -109,10 +117,10 @@ export interface PacketPassport {
   };
 }
 
-export function packetPassports(s: MarketState, l: Listing, observedAt: number, now: number, cfg: TrustConfig): PacketPassport[] {
+export function packetPassports(s: MarketState, l: Listing, viewer: string, observedAt: number, now: number, cfg: TrustConfig): PacketPassport[] {
   const rep = cfg.reputation ? reputationOf(s, l.seller, now, cfg) : null;
   return l.packets.map((x) => {
-    const w = witnessesOf(s, x.packet, l.seller);
+    const w = witnessesOf(s, x.packet, l.seller, viewer);
     return {
       attestation: x.own_run_match,
       seller_reputation: rep,
@@ -124,8 +132,8 @@ export function packetPassports(s: MarketState, l: Listing, observedAt: number, 
   });
 }
 
-export function listingPassport(s: MarketState, l: Listing, observedAt: number, now: number, cfg: TrustConfig): ListingPassport {
-  const each = packetPassports(s, l, observedAt, now, cfg);
+export function listingPassport(s: MarketState, l: Listing, viewer: string, observedAt: number, now: number, cfg: TrustConfig): ListingPassport {
+  const each = packetPassports(s, l, viewer, observedAt, now, cfg);
   return {
     attestation: forged(l) ? 'mismatch' : 'match',
     seller_reputation: each[0]!.seller_reputation,

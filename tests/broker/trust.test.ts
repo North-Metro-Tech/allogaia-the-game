@@ -83,8 +83,8 @@ describe('slashing', () => {
     expect(r).toMatchObject({ ok: true, price: 50, fee: 5, refund: 30, balance: 180 });
     expect(m.broker.balance(SELLER)).toBe(70 + 45);
     expect(m.broker.locked(SELLER)).toBe(0);
-    expect(m.events().slice(-2).map((e) => e.type)).toEqual(['bought', 'slashed']);
-    expect(m.events().at(-2)!.seq + 1).toBe(m.events().at(-1)!.seq);
+    // One event: a sale is never stored without its slash, whatever a crash tears.
+    expect(m.events().at(-1)).toMatchObject({ type: 'bought', listing_id: l.listing_id, slash: { refund: 30, burned: 0 } });
     // Withdrawn: hidden, and no second sale; the first buyer's retry is still a free replay.
     expect((m.broker.browse(OTHER) as { listings: ListingView[] }).listings).toEqual([]);
     m.broker.fund(OTHER, 100, 'opening:other');
@@ -113,11 +113,11 @@ describe('slashing', () => {
     const honest = staked();
     const l = list(honest, [RUN.predator], 20, 10);
     expect(honest.broker.buy(BUYER, buyReq(l.listing_id))).toMatchObject({ ok: true, refund: 0 });
-    expect(honest.events().some((e) => e.type === 'slashed')).toBe(false);
+    expect(honest.events().some((e) => e.type === 'bought' && e.slash)).toBe(false);
     const off = staked({ config: { trust: { slashing: false } } });
     const lie = list(off, [LIE], 20, 10);
     expect(off.broker.buy(BUYER, buyReq(lie.listing_id))).toMatchObject({ ok: true, refund: 0 });
-    expect(off.events().some((e) => e.type === 'slashed')).toBe(false);
+    expect(off.events().some((e) => e.type === 'bought' && e.slash)).toBe(false);
     expect(off.broker.locked(SELLER)).toBe(10);
   });
 });
@@ -133,25 +133,24 @@ describe('the ledger refuses', () => {
     return { log: m.events(), honest: honest.listing_id };
   }
   const fold = (log: MarketEventT[]) => code(() => foldMarket(SEASON, log.map((e, i) => ({ ...e, seq: i + 1 }))));
-  const edit = (log: MarketEventT[], f: (e: Extract<MarketEventT, { type: 'slashed' }>) => void) =>
+  type Sale = Extract<MarketEventT, { type: 'bought' }>;
+  const isSlash = (e: MarketEventT): e is Sale => e.type === 'bought' && e.slash !== null;
+  const edit = (log: MarketEventT[], f: (e: Sale) => void, which: (e: MarketEventT) => e is Sale = isSlash) =>
     log.map((e) => {
-      if (e.type !== 'slashed') return e;
+      if (!which(e)) return e;
       const c = structuredClone(e);
       f(c);
       return c;
     });
+  const honestSale = (honest: string) => (e: MarketEventT): e is Sale => e.type === 'bought' && e.listing_id === honest;
 
   it.each([
-    // Honest listing: price 5, stake 5, bought by the same buyer for the same mission, so only the forgery rule can catch it.
-    ['an honest listing slashed', (l: MarketEventT[], honest: string) => {
-      const moved = edit(l, (e) => ((e.listing_id = honest), (e.refund = 5), (e.burned = 0)));
-      return [...moved.filter((e) => e.type !== 'slashed'), moved.find((e) => e.type === 'slashed')!];
-    }],
-    ['a stake split wrong', (l: MarketEventT[]) => edit(l, (e) => (e.burned += 1))],
-    ['a refund above the price', (l: MarketEventT[]) => edit(l, (e) => ((e.refund = 25), (e.burned = 5)))],
-    ['a slash for a purchase never made', (l: MarketEventT[]) => edit(l, (e) => (e.mission_id = 'msn_never00001'))],
-    ['a listing slashed twice', (l: MarketEventT[]) => [...l, l.find((e) => e.type === 'slashed')!]],
-    ['a sale of a withdrawn listing', (l: MarketEventT[]) => [...l, { ...l.find((e) => e.type === 'bought')!, mission_id: 'msn_buyer00009' }]],
+    // Honest listing: price 5, stake 5, so the split is right and only the forgery rule can catch it.
+    ['an honest listing slashed', (l: MarketEventT[], honest: string) => edit(l, (e) => (e.slash = { refund: 5, burned: 0 }), honestSale(honest))],
+    ['a stake split wrong', (l: MarketEventT[]) => edit(l, (e) => (e.slash!.burned += 1))],
+    ['a refund short of min(stake, price)', (l: MarketEventT[]) => edit(l, (e) => (e.slash = { refund: 0, burned: 30 }))],
+    ['a refund above the price', (l: MarketEventT[]) => edit(l, (e) => (e.slash = { refund: 25, burned: 5 }))],
+    ['a sale of a withdrawn listing', (l: MarketEventT[]) => [...l, { ...l.find(isSlash)!, mission_id: 'msn_buyer00009', slash: null }]],
   ])('%s', (_, tamper) => {
     const { log, honest } = slashedLog();
     expect(fold(log)).toBe('ok');
@@ -167,34 +166,48 @@ describe('the ledger refuses', () => {
 });
 
 describe('reputation', () => {
-  it('grows with distinct buyers, stake bonded and corroborated claims', () => {
-    const m = staked();
-    list(m, [RUN.warning], 10, 0);
+  const w = DEFAULT_TRUST.weights;
+
+  it('grows with what distinct buyers paid, stake bonded and corroborated claims, per 100 credits', () => {
+    const m = staked({}, 300);
+    list(m, [RUN.warning], 100, 0);
     expect(m.broker.reputation(SELLER)).toBe(0);
-    const staked2 = staked();
-    list(staked2, [RUN.warning], 10, 10);
-    expect(staked2.broker.reputation(SELLER)).toBe(DEFAULT_TRUST.weights.stake);
-    const sold = staked();
-    const l = list(sold, [RUN.warning], 10, 0);
+    const bonded = staked({}, 300);
+    list(bonded, [RUN.warning], 100, 250);
+    expect(bonded.broker.reputation(SELLER)).toBe(w.stake); // counted up to the price
+    const sold = staked({}, 300, 300);
+    const l = list(sold, [RUN.warning], 100, 0);
     sold.broker.buy(BUYER, buyReq(l.listing_id));
     sold.broker.buy(BUYER, buyReq(l.listing_id, { mission_id: 'msn_buyer00002' })); // the same buyer again: no more reputation
-    expect(sold.broker.reputation(SELLER)).toBe(DEFAULT_TRUST.weights.sale);
+    expect(sold.broker.reputation(SELLER)).toBe(w.sale);
     sold.broker.fund(OTHER, 100, 'opening:other');
     sold.broker.buy(OTHER, buyReq(l.listing_id));
-    expect(sold.broker.reputation(SELLER)).toBe(2 * DEFAULT_TRUST.weights.sale);
+    expect(sold.broker.reputation(SELLER)).toBe(2 * w.sale);
     const seen = staked();
     seen.broker.attest(run({ mission_id: 'msn_other00001' }).att, OTHER); // another player's run attested the same facts
     list(seen, [RUN.warning], 10, 0);
-    expect(seen.broker.reputation(SELLER)).toBe(DEFAULT_TRUST.weights.corroboration);
+    expect(seen.broker.reputation(SELLER)).toBe(w.corroboration);
+  });
+
+  it('is dear to farm: cheap listings and sybil buyers earn almost nothing', () => {
+    const m = staked({}, 300);
+    for (const f of [RUN.warning, RUN.location, RUN.event]) list(m, [f], 1, 1);
+    const id = (m.broker.browse(BUYER) as { listings: ListingView[] }).listings[0]!.listing_id;
+    for (let i = 0; i < 10; i++) {
+      const sybil = `player_sybil${i}`;
+      m.broker.fund(sybil, 1, `opening:sybil${i}`);
+      m.broker.buy(sybil, buyReq(id));
+    }
+    // 10 sybils × 1 credit × sale/100 + 3 stakes × 1 credit × stake/100 = 1.6. It was 140 with flat per-listing terms.
+    expect(m.broker.reputation(SELLER)).toBe(2);
   });
 
   it('falls on a slash, below zero, and every part decays over the half-life', () => {
-    const m = staked();
-    const honest = list(m, [RUN.warning], 10, 10);
+    const m = staked({}, 300, 300);
+    const honest = list(m, [RUN.warning], 100, 100);
     m.broker.buy(BUYER, buyReq(honest.listing_id));
-    const lie = list(m, [LIE], 10, 10);
+    const lie = list(m, [LIE], 100, 100);
     m.broker.buy(BUYER, buyReq(lie.listing_id));
-    const w = DEFAULT_TRUST.weights;
     expect(m.broker.reputation(SELLER)).toBe(w.sale + w.stake - w.slash);
     m.clock.t += DEFAULT_TRUST.halfLifeMs;
     expect(m.broker.reputation(SELLER)).toBe(Math.round((w.sale + w.stake - w.slash) / 2));
@@ -212,13 +225,23 @@ describe('the trust passport', () => {
     m.broker.attest(run({ mission_id: 'msn_other00001' }).att, OTHER);
     m.broker.attest(run({ mission_id: 'msn_selftwo0001' }).att, SELLER);
     const l = list(m, [LIE, RUN.mould], 20, 5);
-    expect(l.passport).toEqual({ attestation: 'mismatch', seller_reputation: DEFAULT_TRUST.weights.stake / 4 + DEFAULT_TRUST.weights.corroboration, stake: 5, age_ms: l.passport!.age_ms, corroborated: 1, contradicted: 1 });
+    expect(l.passport).toEqual({ attestation: 'mismatch', seller_reputation: Math.round((DEFAULT_TRUST.weights.stake * 5) / 100 + DEFAULT_TRUST.weights.corroboration), stake: 5, age_ms: l.passport!.age_ms, corroborated: 1, contradicted: 1 });
     const r = m.broker.buy(BUYER, buyReq(l.listing_id));
     if (!r.ok) throw new Error(r.reason);
     // Receipt order is packet-id order; match by the own-log flag.
     const byLie = Object.fromEntries(r.passports!.map((p) => [p.contradictions.own_log ? 'lie' : 'mould', p]));
     expect(byLie.lie).toMatchObject({ attestation: 'mismatch', corroboration: 0, contradictions: { own_log: true, organic: 1 } });
     expect(byLie.mould).toMatchObject({ attestation: 'match', corroboration: 1, contradictions: { own_log: false, organic: 0 } });
+  });
+
+  it('leaves the viewer\'s own runs out, so a buyer cannot test a claim against their run before paying', () => {
+    const m = staked();
+    m.broker.attest(run({ mission_id: 'msn_buyerrun001' }).att, BUYER);
+    m.broker.fund(OTHER, 10, 'opening:other');
+    const l = list(m, [RUN.mould], 20, 0);
+    const seen = (who: string) => (m.broker.browse(who) as { listings: ListingView[] }).listings.find((v) => v.listing_id === l.listing_id)!.passport;
+    expect(seen(BUYER)).toMatchObject({ corroborated: 0 });
+    expect(seen(OTHER)).toMatchObject({ corroborated: 1 });
   });
 
   it('is absent when switched off', () => {
@@ -263,6 +286,26 @@ describe('balances carry across seasons', () => {
     expect(next.snapshot().minted).toBe(200);
     expect(conserved(next)).toBe(true);
     expect(code(() => foldMarket(NEXT, [...store.read(NEXT), { ...store.read(NEXT)[0]!, seq: 2 }]))).toBe('log_corrupt'); // carried twice
+  });
+
+  it('take one predecessor only: a second season carried in would mint its balances twice', () => {
+    const third = new Broker({ store: new MemoryEventStore<MarketEventT, NewMarketEvent>(MarketEvent), season_id: 'ssn_s03third0', closes_at: CLOSES_AT * 3, oracleKey: oracle.publicKey, now: () => CLOSES_AT * 2, logReject: () => {} });
+    expect(third.carry({ season_id: NEXT, accounts: [{ account: BUYER, amount: 100 }] })).toEqual({ replayed: false });
+    expect(code(() => third.carry({ season_id: SEASON, accounts: [{ account: BUYER, amount: 100 }] }))).toBe('invalid_event');
+    expect(third.balance(BUYER)).toBe(100);
+  });
+
+  it('carry any balance, however large', () => {
+    const next = new Broker({ store: new MemoryEventStore<MarketEventT, NewMarketEvent>(MarketEvent), season_id: NEXT, closes_at: CLOSES_AT * 2, oracleKey: oracle.publicKey, now: () => CLOSES_AT, logReject: () => {} });
+    expect(next.carry({ season_id: SEASON, accounts: [{ account: BUYER, amount: 1_000_000_001 }] })).toEqual({ replayed: false });
+    expect(next.balance(BUYER)).toBe(1_000_000_001);
+  });
+
+  it('are final at the close: no funding after it', () => {
+    const m = staked();
+    m.clock.t = CLOSES_AT;
+    expect(code(() => m.broker.fund(BUYER, 5, 'late:buyer'))).toBe('invalid_event');
+    expect(m.broker.fund(BUYER, 100, 'opening:buyer')).toMatchObject({ replayed: true }); // a retry of an earlier funding still replays
   });
 });
 

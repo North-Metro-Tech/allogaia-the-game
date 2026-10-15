@@ -15,7 +15,7 @@ The broker proves that a claim came from a real run that saw it. It never judges
 
 | Caller | Methods |
 |---|---|
-| Host only (trusted) | `fund`, `attest`, `attestation`, `snapshot`, `client` |
+| Host only (trusted) | `fund`, `attest`, `attestation`, `snapshot`, `client`, `closing`, `carry`, `reputation`, `locked` |
 | Per account | `list`, `browse`, `buy`, `balance` |
 
 Per-account methods take an account the host has already authenticated. Give each player or bot only its own `broker.client(account)`; a bot must never hold the `Broker`.
@@ -49,6 +49,7 @@ All times are milliseconds on the game clock. Packet `issued_at` and attestation
 * Mints stub credits. `amount` is an integer from 1 to 10⁹.
 * Happens once per `ref` (pattern `[a-z0-9_:-]{2,80}`, for example `opening:bot_03`). The same call again is a replay.
 * Reusing a ref with different terms throws.
+* New funding at or after `closes_at` throws (NOR-507: closing balances are final). A replay of an earlier ref still returns.
 
 **`attest(attestation, owner)` → `{ ref, replayed }`** (trusted)
 * Holds the oracle's attestation of a resolved run (NOR-514) for the player who owns the run. Only that player may list the run.
@@ -149,11 +150,13 @@ ADR-CG-016 R2 and R3. Code: `trust.ts` (pure), wired in `broker.ts`. Every numbe
 | Part | What it does | Switch (`config.trust`) |
 |---|---|---|
 | **Stake** | `list` takes `stake` (default 0). It is locked from the seller's balance until the season closes. Must be at least `ceil(price × minStakeBps / 10000)`; default minimum 0. | `stake`: off refuses any stake (`stake_disabled`) |
-| **Slashing** | A listing with any claim the seller's own run contradicts (`own_run_match: mismatch`) is a forgery (R3). Its first sale is followed, in the same append, by a `slashed` event: the stake refunds that buyer up to the price, the rest is burned, and the listing is withdrawn (`listing_withdrawn`, hidden from `browse`). The buyer's retry is still a free replay and shows the refund. | `slashing` |
-| **Reputation** | Per seller, at `now`: for each unslashed listing, `sale × distinct buyers + stake × min(1, stake/price) + corroboration × claims another player's run attested exactly`; less `slash` per slash. Each term halves every `halfLifeMs` since the listing (or the slash). Rounded; can be negative. Defaults: 10, 20, 5, 100; half-life 7 Helios days. | `reputation`: off shows `null` |
+| **Slashing** | A listing with any claim the seller's own run contradicts (`own_run_match: mismatch`) is a forgery (R3). Its first sale carries the slash on the same `bought` event, so a crash can never store one without the other: the stake refunds that buyer, exactly `min(stake, price)`, the rest is burned, and the listing is withdrawn (`listing_withdrawn`, hidden from `browse`). The buyer's retry is still a free replay and shows the refund. | `slashing` |
+| **Reputation** | Per seller, at `now`: for each unslashed listing, `(sale × distinct buyers × price + stake × min(stake, price)) / 100 + corroboration × claims another player's run attested exactly`; less `slash` per slash. Money counts per 100 credits, so cheap listings and sybil buyers earn little (ten 1-credit sybil buys: +1). Each term halves every `halfLifeMs` since the listing (or the slash). Rounded; can be negative. Defaults: 10, 20, 5, 100; half-life 7 Helios days. | `reputation`: off shows `null` |
 | **Passport** | `ListingView.passport`: attestation (`match`/`mismatch`), seller reputation, stake, age, claims corroborated, claims contradicted. `Receipt.passports`, one per packet: the same plus the corroboration count and `contradictions: { own_log, organic }`. | `passport`: off shows `null` |
 
-* **Corroboration and organic contradiction** count *other players* whose held attestations carry the same subject with the same body, or with a different one. The seller's own runs never count. An organic contradiction is lore, never slashed (R3).
+* **Corroboration and organic contradiction** count *other players* whose held attestations carry the same subject with the same body, or with a different one. The seller's own runs never count, nor the viewer's: otherwise a buyer could test a claim against their own run before paying. An organic contradiction is lore, never slashed (R3).
+* **A forgery with no stake still pays its seller** `price - fee` (the buyer gets nothing back) while the minimum stake is 0. Its `own_run_match: mismatch` shows before purchase, and the slash costs reputation. `minStakeBps` is the lever; the simulation sets it.
+* The log records whether a sale was slashed, not the `slashing` switch, so a log edited to drop a slash still folds. The log is not hash-chained (see below).
 * **Proof is the oracle's record only.** Slashing reads the seller's attestation, which the oracle signed from the DM response log (NOR-514). No agent judges anything. A claim with no attestation is already refused (`claim_not_attested`), so nothing is ever "clean" by default.
 * **Distinct buyers, not sales.** A purchase's `mission_id` is not verified, so one buyer buying again adds nothing to reputation. A sybil ring of buyers still can, at the cost of the fee each time; that is what NOR-506 and NOR-508 measure.
 * **Reputation is visible before purchase.** That is the point of it, and it means two listings with the same reputation may be the same seller. Accepted.
@@ -163,8 +166,8 @@ ADR-CG-016 R2 and R3. Code: `trust.ts` (pure), wired in `broker.ts`. Every numbe
 
 Credit balances carry from one season to the next (decision 2026-10-09). Listings, purchases, attestations and reputation stay in their season.
 
-* `closing()` (host only) returns, once `now >= closes_at`, each account's balance plus its stakes still locked, which are released.
-* The next season's broker takes them with `carry(closing)` (host only): one `carried` event per earlier season. The same balances again are a replay; different ones throw.
+* `closing()` (host only) returns, once `now >= closes_at`, each account's balance plus its stakes still locked, which are released. `fund` refuses new funding from the close, so the closing balances are final.
+* The next season's broker takes them with `carry(closing)` (host only): one `carried` event, from one predecessor only, since a season's closing already holds everything it carried in. The same balances again are a replay; anything else throws.
 * Carried credits count as minted in the new season, so conservation holds per season.
 
 ## Rate limits

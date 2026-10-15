@@ -14,7 +14,6 @@ import {
   balanceOf,
   check,
   classOf,
-  cloneMarket,
   DEFAULT_FEE_BPS,
   feeOf,
   foldMarket,
@@ -236,12 +235,13 @@ export class Broker {
 
   // ------------------------------------------------------------ trusted
 
-  /** Mints stub credits (host only). Once per `ref`: a retry after a crash never mints twice. */
+  /** Mints stub credits (host only), until the season closes. Once per `ref`: a retry after a crash never mints twice. */
   fund(account: string, amount: number, ref: string): { balance: number; replayed: boolean } {
     if (!PlayerId.safeParse(account).success) throw new MissionError('invalid_event', 'fund: account must be a player id');
     if (!Number.isSafeInteger(amount) || amount < 1 || amount > MAX_FUND) throw new MissionError('invalid_event', `fund: amount must be an integer from 1 to ${MAX_FUND}`);
     if (!FundRef.safeParse(ref).success) throw new MissionError('invalid_event', 'fund: bad ref');
     const prior = this.state.funds.get(ref);
+    if (!prior && this.deps.now() >= this.deps.closes_at) throw new MissionError('invalid_event', 'fund: the season has closed; its closing balances are final');
     if (prior) {
       if (prior.account !== account || prior.amount !== amount) throw new MissionError('invalid_event', `fund: ref ${ref} already used with other terms`);
       return { balance: this.balance(account), replayed: true };
@@ -317,9 +317,9 @@ export class Broker {
     };
   }
 
-  /** Brings an earlier season's closing balances in (host only). Once per season: the same balances again are a replay. */
+  /** Brings the previous season's closing balances in (host only). Once per season: the same balances again are a replay; any other season is refused. */
   carry(closing: ClosingBalances): { replayed: boolean } {
-    const c = z.strictObject({ season_id: Ids.season, accounts: z.array(z.strictObject({ account: PlayerId, amount: z.int().min(1).max(MAX_FUND) })) }).safeParse(closing);
+    const c = z.strictObject({ season_id: Ids.season, accounts: z.array(z.strictObject({ account: PlayerId, amount: z.int().min(1) })) }).safeParse(closing);
     if (!c.success) throw new MissionError('invalid_event', 'carry: bad closing balances');
     if (c.data.season_id === this.deps.season_id) throw new MissionError('invalid_event', 'carry: a season cannot carry into itself');
     const prior = this.state.carried.get(c.data.season_id);
@@ -327,6 +327,7 @@ export class Broker {
       if (JSON.stringify(prior) !== JSON.stringify(c.data.accounts)) throw new MissionError('invalid_event', `carry: ${c.data.season_id} already carried with other balances`);
       return { replayed: true };
     }
+    if (this.state.carried.size > 0) throw new MissionError('invalid_event', 'carry: this season already carries another season in');
     this.commit({ type: 'carried', season_id: this.deps.season_id, at: this.deps.now(), from_season: c.data.season_id, accounts: c.data.accounts });
     return { replayed: false };
   }
@@ -416,7 +417,7 @@ export class Broker {
     const { price, stake } = parsed.data;
     const listing_id = listingIdOf(packets.map(encodePacket));
     const existing = this.state.listings.get(listing_id);
-    if (existing) return existing.price === price && existing.stake === stake ? { ok: true, listing: this.view(existing), replayed: true } : fail('already_listed');
+    if (existing) return existing.price === price && existing.stake === stake ? { ok: true, listing: this.view(existing, seller), replayed: true } : fail('already_listed');
     const t = this.cfg.trust;
     if (!t.stake && stake > 0) return fail('stake_disabled');
     if (t.stake && stake < minStake(price, t.minStakeBps)) return fail('stake_below_minimum');
@@ -447,7 +448,7 @@ export class Broker {
       stake,
       packets: checked,
     });
-    return { ok: true, listing: this.view(this.state.listings.get(listing_id)!), replayed: false };
+    return { ok: true, listing: this.view(this.state.listings.get(listing_id)!, seller), replayed: false };
   }
 
   /** Open listings, without the caller's own, ordered by listing id (not by when they were listed, which would group a seller's listings). */
@@ -462,7 +463,7 @@ export class Broker {
     const { intel_type, intel_class, node_id } = q.data;
     const listings = [...this.state.listings.values()]
       .filter((l) => l.seller !== account && !this.state.slashes.has(l.listing_id) && (!intel_type || l.intel_type === intel_type) && (!intel_class || l.intel_class === intel_class))
-      .map((l) => this.view(l))
+      .map((l) => this.view(l, account))
       .filter((v) => !node_id || v.nodes.includes(node_id))
       .sort((a, b) => (a.listing_id < b.listing_id ? -1 : 1));
     return { ok: true, listings };
@@ -490,18 +491,17 @@ export class Broker {
     if (this.state.slashes.has(listing_id)) return fail('listing_withdrawn');
     if (l.price > max_price) return fail('price_above_max');
     if (this.balance(buyer) < l.price) return fail('insufficient_credits');
-    const sale: NewMarketEvent = { type: 'bought', season_id: this.deps.season_id, at, listing_id, buyer, mission_id, price: l.price, fee: feeOf(l.price, this.cfg.feeBps) };
-    // The sale delivers a claim the seller's own oracle log contradicts: proven false (R3). Same append, so never one without the other.
-    if (this.cfg.trust.slashing && forged(l)) {
-      const refund = Math.min(l.stake, l.price);
-      this.commit(sale, { type: 'slashed', season_id: this.deps.season_id, at, listing_id, buyer, mission_id, refund, burned: l.stake - refund });
-    } else this.commit(sale);
+    // The sale delivers a claim the seller's own oracle log contradicts: proven false (R3).
+    const refund = Math.min(l.stake, l.price);
+    const slash = this.cfg.trust.slashing && forged(l) ? { refund, burned: l.stake - refund } : null;
+    this.commit({ type: 'bought', season_id: this.deps.season_id, at, listing_id, buyer, mission_id, price: l.price, fee: feeOf(l.price, this.cfg.feeBps), slash });
     return this.receipt(this.state.purchases.get(purchaseKey(buyer, mission_id, listing_id))!, false);
   }
 
   // ------------------------------------------------------------ internals
 
-  private view(l: Listing): ListingView {
+  /** `viewer`: whose runs the passport leaves out, so a buyer cannot test a claim against their own run before paying. */
+  private view(l: Listing, viewer: string): ListingView {
     const nodes = new Set<string>();
     for (const { packet: p } of l.packets) if ('node_id' in p.body) nodes.add(p.body.node_id);
     return {
@@ -514,7 +514,7 @@ export class Broker {
       own_run_match: l.packets.some((x) => x.own_run_match === 'mismatch') ? 'mismatch' : 'match',
       observed_at: this.observedAt(l),
       listed_at: coarse(l.listed_at),
-      passport: this.cfg.trust.passport ? listingPassport(this.state, l, this.observedAt(l), this.deps.now(), this.cfg.trust) : null,
+      passport: this.cfg.trust.passport ? listingPassport(this.state, l, viewer, this.observedAt(l), this.deps.now(), this.cfg.trust) : null,
     };
   }
 
@@ -534,7 +534,7 @@ export class Broker {
       balance: this.balance(p.buyer),
       observed_at: this.observedAt(l),
       packets: l.packets.map((x) => encodePacket(x.packet)),
-      passports: this.cfg.trust.passport ? packetPassports(this.state, l, this.observedAt(l), this.deps.now(), this.cfg.trust) : null,
+      passports: this.cfg.trust.passport ? packetPassports(this.state, l, p.buyer, this.observedAt(l), this.deps.now(), this.cfg.trust) : null,
       refund: slash && slash.buyer === p.buyer && slash.mission_id === p.mission_id ? slash.refund : 0,
       replayed,
     };
@@ -561,17 +561,14 @@ export class Broker {
     return { ok: false, reason, packet_index };
   }
 
-  /** Checks, appends at the expected seq in one write, then applies. On any storage failure the cache is rebuilt from the log. */
-  private commit(...es: NewMarketEvent[]): void {
-    const trial = cloneMarket(this.state);
-    for (const [i, e] of es.entries()) {
-      const next = MarketEvent.parse({ ...e, seq: this.state.seq + 1 + i });
-      const why = check(trial, next);
-      if (why) throw new Error(`broker: refused to write an inconsistent event (${why})`);
-      apply(trial, next);
-    }
+  /** Checks, appends at the expected seq, then applies. On any storage failure the cache is rebuilt from the log. */
+  private commit(e: NewMarketEvent): void {
+    const next = MarketEvent.parse({ ...e, seq: this.state.seq + 1 });
+    const why = check(this.state, next);
+    if (why) throw new Error(`broker: refused to write an inconsistent event (${why})`);
     try {
-      for (const stored of this.deps.store.append(this.deps.season_id, this.state.seq, es)) apply(this.state, stored);
+      const [stored] = this.deps.store.append(this.deps.season_id, this.state.seq, [e]);
+      apply(this.state, stored!);
     } catch (err) {
       this.state = this.reload();
       throw err;

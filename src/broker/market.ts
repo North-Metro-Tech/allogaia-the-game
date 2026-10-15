@@ -53,12 +53,23 @@ export const MarketEvent = z.discriminatedUnion('type', [
     stake: z.int().min(0).max(MAX_PRICE),
     packets: z.array(z.strictObject({ packet: Packet, own_run_match: z.enum(OWN_RUN) })).min(1).max(MAX_LISTING_PACKETS),
   }),
-  /** A sale. The fee is stored, so history never depends on later configuration. */
-  z.strictObject({ ...base, type: z.literal('bought'), listing_id: Ids.listing, buyer: PlayerId, mission_id: Ids.mission, price: z.int().min(1).max(MAX_PRICE), fee: z.int().min(0).max(MAX_PRICE) }),
-  /** A sold listing proven false against the seller's own run: its stake refunds the buyer, up to the price; the rest is burned. The listing is withdrawn. */
-  z.strictObject({ ...base, type: z.literal('slashed'), listing_id: Ids.listing, buyer: PlayerId, mission_id: Ids.mission, refund: z.int().min(0).max(MAX_PRICE), burned: z.int().min(0).max(MAX_PRICE) }),
-  /** Closing balances of an earlier season, brought in (trusted). Once per season carried from. */
-  z.strictObject({ ...base, type: z.literal('carried'), from_season: Ids.season, accounts: z.array(z.strictObject({ account: PlayerId, amount: z.int().min(1).max(MAX_FUND) })) }),
+  /**
+   * A sale. The fee is stored, so history never depends on later configuration. `slash` is set when
+   * the sale proved the listing forged: its stake refunds this buyer, up to the price, the rest is
+   * burned, and the listing is withdrawn. One event, so a sale is never stored without its slash.
+   */
+  z.strictObject({
+    ...base,
+    type: z.literal('bought'),
+    listing_id: Ids.listing,
+    buyer: PlayerId,
+    mission_id: Ids.mission,
+    price: z.int().min(1).max(MAX_PRICE),
+    fee: z.int().min(0).max(MAX_PRICE),
+    slash: z.strictObject({ refund: z.int().min(0).max(MAX_PRICE), burned: z.int().min(0).max(MAX_PRICE) }).nullable(),
+  }),
+  /** Closing balances of the one earlier season this season continues (trusted). At most once per season. */
+  z.strictObject({ ...base, type: z.literal('carried'), from_season: Ids.season, accounts: z.array(z.strictObject({ account: PlayerId, amount: z.int().min(1) })) }),
 ]);
 
 export type MarketEventT = z.infer<typeof MarketEvent>;
@@ -181,7 +192,6 @@ export const balanceOf = (s: MarketState, account: string) => s.balances.get(acc
 export const witnessKey = (f: FactT) => `${f.intel_type}:${subject(f)}`;
 /** A listing with any claim its seller's own run contradicts: a forgery (ADR-CG-016 R3). */
 export const forged = (l: Listing) => l.packets.some((x) => x.own_run_match === 'mismatch');
-const bought = (s: MarketState, listingId: string, buyer: string, missionId: string) => s.purchases.has(purchaseKey(buyer, missionId, listingId));
 
 /** Why `e` cannot follow `s`, or null if it can. The ledger's every rule lives here. */
 export function check(s: MarketState, e: MarketEventT): string | null {
@@ -228,22 +238,17 @@ export function check(s: MarketState, e: MarketEventT): string | null {
       if (s.slashes.has(e.listing_id)) return 'listing withdrawn';
       if (s.purchases.has(purchaseKey(e.buyer, e.mission_id, e.listing_id))) return 'purchase made twice';
       if (balanceOf(s, e.buyer) < e.price) return 'buyer overdrawn';
-      return null;
-    }
-
-    case 'slashed': {
-      const l = s.listings.get(e.listing_id);
-      if (!l) return `unknown listing ${e.listing_id}`;
-      if (s.slashes.has(e.listing_id)) return 'listing slashed twice';
-      if (!forged(l)) return 'slashed a listing its own run does not contradict';
-      if (!bought(s, e.listing_id, e.buyer, e.mission_id)) return 'slash names a purchase that was not made';
-      if (e.refund > l.price || e.refund + e.burned !== l.stake) return 'slash does not split the stake';
+      if (e.slash) {
+        if (!forged(l)) return 'slashed a listing its own run does not contradict';
+        if (e.slash.refund !== Math.min(l.stake, l.price) || e.slash.burned !== l.stake - e.slash.refund) return 'slash does not split the stake';
+      }
       return null;
     }
 
     case 'carried': {
       if (e.from_season === s.season_id) return 'season carried into itself';
-      if (s.carried.has(e.from_season)) return `season ${e.from_season} carried twice`;
+      // One predecessor: a season's closing already holds everything it carried in, so a second carry would mint it twice.
+      if (s.carried.size > 0) return 'season already carried into';
       if (e.accounts.some((a, i) => i > 0 && e.accounts[i - 1]!.account >= a.account)) return 'accounts not sorted, or repeated';
       if (!Number.isSafeInteger(e.accounts.reduce((n, a) => n + a.amount, s.minted))) return 'credit supply overflows';
       return null;
@@ -293,14 +298,14 @@ export function apply(s: MarketState, e: MarketEventT): void {
       credit(e.buyer, -e.price);
       credit(l.seller, e.price - e.fee);
       s.platform += e.fee;
+      if (e.slash) {
+        s.locked.delete(e.listing_id);
+        s.slashes.set(e.listing_id, { listing_id: e.listing_id, buyer: e.buyer, mission_id: e.mission_id, refund: e.slash.refund, burned: e.slash.burned, at: e.at });
+        credit(e.buyer, e.slash.refund);
+        s.burned += e.slash.burned;
+      }
       return;
     }
-    case 'slashed':
-      s.locked.delete(e.listing_id);
-      s.slashes.set(e.listing_id, { listing_id: e.listing_id, buyer: e.buyer, mission_id: e.mission_id, refund: e.refund, burned: e.burned, at: e.at });
-      credit(e.buyer, e.refund);
-      s.burned += e.burned;
-      return;
     case 'carried':
       s.carried.set(e.from_season, e.accounts);
       for (const a of e.accounts) {
