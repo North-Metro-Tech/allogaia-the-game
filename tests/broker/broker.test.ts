@@ -22,7 +22,7 @@ function listedMarket(over = {}, credits = 100) {
 
 const conserved = (b: Broker) => {
   const s = b.snapshot();
-  return s.accounts.reduce((a, x) => a + x.balance, 0) + s.platform === s.minted;
+  return s.accounts.reduce((a, x) => a + x.balance + x.locked, 0) + s.platform + s.burned === s.minted;
 };
 
 describe('the market, end to end', () => {
@@ -40,6 +40,7 @@ describe('the market, end to end', () => {
         own_run_match: 'match',
         observed_at: day(RESOLVED_AT),
         listed_at: day(RESOLVED_AT + 60_000),
+        passport: { attestation: 'match', seller_reputation: 0, stake: 0, age_ms: m.clock.t - day(RESOLVED_AT), corroborated: 0, contradicted: 0 },
       },
     ]);
     expect(m.broker.browse(SELLER)).toEqual({ ok: true, listings: [] }); // not your own
@@ -64,7 +65,7 @@ describe('the market, end to end', () => {
   it('browse shows nothing a buyer could use without paying, or that names the seller', () => {
     const m = listedMarket();
     const [v] = (m.broker.browse(BUYER) as { listings: ListingView[] }).listings;
-    expect(Object.keys(v!).sort()).toEqual(['claim_count', 'intel_class', 'intel_type', 'listed_at', 'listing_id', 'nodes', 'observed_at', 'own_run_match', 'price']);
+    expect(Object.keys(v!).sort()).toEqual(['claim_count', 'intel_class', 'intel_type', 'listed_at', 'listing_id', 'nodes', 'observed_at', 'own_run_match', 'passport', 'price']);
     const text = JSON.stringify(v);
     for (const secret of [SELLER, m.ref, author.publicKey, 'burrowing_predator', 'spore_mould', 'high', 'pkt_']) expect(text).not.toContain(secret);
   });
@@ -298,7 +299,8 @@ describe('buying', () => {
     const first = m.broker.buy(BUYER, buyReq(id));
     m.clock.t = CLOSES_AT + 1;
     const retry = m.broker.buy(BUYER, buyReq(id, { max_price: 0 }));
-    expect(retry).toEqual({ ...first, replayed: true });
+    // The same receipt; only the passports, which are as of now, may move.
+    expect({ ...retry, passports: null }).toEqual({ ...first, passports: null, replayed: true });
     m.clock.t = CLOSES_AT - 1;
     const second = m.broker.buy(BUYER, buyReq(id, { mission_id: 'msn_buyer00002' }));
     expect(second.ok && second.balance).toBe(20);
