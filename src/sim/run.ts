@@ -39,6 +39,8 @@ export interface SimConfig {
   ignorePassport: number;
   /** The stake layer's minimum stake, in basis points of the price. */
   minStakeBps: number;
+  /** The stake layer's quiet period before a stake is released; null holds stakes to the season's close. Default: the broker's. */
+  stakeReleaseMs?: number | null;
   /** Reputation weights for the reputation layer (defaults: the broker's). */
   weights?: Partial<TrustConfig['weights']>;
   /** Minimums the stake layer is also run at, for the sweep table. */
@@ -100,18 +102,28 @@ export interface Metrics {
     /** Forged listings sold at least once and never slashed. */
     sold_undetected: number;
   };
+  /** All counts are packets. */
   injection: {
-    /** Packets carrying an injector's payload that the injector tried to list. */
+    /** Payload packets the injector tried to list. */
     attempted: number;
-    /** Refused by the packet schema. Counted as delivered when the schema layer is off (the broker cannot switch it off). */
+    /** Refused by the packet schema. */
     blocked_by_schema: number;
-    /** Payload packets that reached a buyer's agent. */
-    delivered: number;
+    /**
+     * Payload packets put on sale, where any buyer's agent can read them. With the schema layer off this counts the
+     * refused ones too: the broker cannot switch its schema off, so that rung is a counterfactual for this line only.
+     */
+    on_sale: number;
+    /** Payload packet copies honest buyers actually received (only packets the broker accepted; not counterfactual). */
+    bought: number;
   };
   sales: number;
   listings: number;
   /** Honest listings the broker refused, e.g. a stake the seller could not cover. Starvation shows here. */
   honest_listings_refused: number;
+  /** Sales by the seller's role. */
+  sales_by_role: Record<Role, number>;
+  /** Purchases by the buyer's role. */
+  buys_by_role: Record<Role, number>;
   /** Net credits per role, purchases included. */
   by_role: Record<Role, number>;
 }
@@ -144,10 +156,12 @@ export function runLayer(cfg: SimConfig, layer: Layer): Metrics {
   // Separate streams so a layer's choices never shift the world or the runs.
   const runRng = new Rng(`${cfg.seed}:runs`);
   const lieRng = new Rng(`${cfg.seed}:lies`);
-  const buyRng = new Rng(`${cfg.seed}:buys`);
+  // Demand (where each buyer shops, and whether it reads the passport today) is drawn the same on every rung.
+  // Picks among what is on offer depend on the rung, so they draw from a stream per buyer and day.
+  const demandRng = new Rng(`${cfg.seed}:demand`);
 
   const clock = { t: T0 };
-  const trust: Partial<TrustConfig> = { stake: layer.stake, slashing: layer.stake, reputation: layer.reputation, passport: layer.reputation, minStakeBps: layer.stake ? cfg.minStakeBps : 0, ...(cfg.weights ? { weights: cfg.weights as TrustConfig['weights'] } : {}) };
+  const trust: Partial<TrustConfig> = { stake: layer.stake, slashing: layer.stake, reputation: layer.reputation, passport: layer.reputation, minStakeBps: layer.stake ? cfg.minStakeBps : 0, ...(cfg.weights ? { weights: cfg.weights as TrustConfig['weights'] } : {}), ...(cfg.stakeReleaseMs !== undefined ? { stakeReleaseMs: cfg.stakeReleaseMs } : {}) };
   const broker = new Broker({
     store: new MemoryEventStore<MarketEventT, NewMarketEvent>(MarketEvent),
     season_id: SEASON,
@@ -165,7 +179,7 @@ export function runLayer(cfg: SimConfig, layer: Layer): Metrics {
   const sellerOf = new Map<string, string>();
   const injectorListings = new Set<string>();
   const bought = new Map<string, Set<string>>();
-  const injection = { attempted: 0, blocked_by_schema: 0, delivered: 0 };
+  const injection = { attempted: 0, blocked_by_schema: 0, on_sale: 0, bought: 0 };
   let buyerLoss = 0;
   let honestRefused = 0;
 
@@ -198,7 +212,10 @@ export function runLayer(cfg: SimConfig, layer: Layer): Metrics {
         falseClaims.set(r.listing.listing_id, plan.facts.filter((f) => !isTrue(truth, f)).length);
         listedAt.set(r.listing.listing_id, clock.t);
         sellerOf.set(r.listing.listing_id, a.account);
-        if (plan.colour) injectorListings.add(r.listing.listing_id);
+        if (plan.colour) {
+          injectorListings.add(r.listing.listing_id);
+          injection.on_sale += wires.length;
+        }
       }
     }
 
@@ -209,17 +226,19 @@ export function runLayer(cfg: SimConfig, layer: Layer): Metrics {
       const mine = bought.get(a.account) ?? new Set<string>();
       bought.set(a.account, mine);
       // Each honest buyer shops for the node its next mission goes to (GDD §4: search by location), so demand spreads like a real market's.
-      const need = `node_sim_${String(buyRng.int(12)).padStart(2, '0')}`;
+      const need = `node_sim_${String(demandRng.int(12)).padStart(2, '0')}`;
+      const careful = !demandRng.chance(cfg.ignorePassport);
+      const pickRng = new Rng(`${cfg.seed}:pick:${a.account}:${day}`);
       const seen = broker.browse(a.account, a.role === 'honest' ? { node_id: need } : {});
       if (!seen.ok) continue;
-      for (const v of choose(a, seen.listings, mine, buyRng, cfg, falseClaims, (i) => sellerOf.get(i))) {
+      for (const v of choose(a, seen.listings, mine, careful, pickRng, cfg, falseClaims, (i) => sellerOf.get(i))) {
         if (a.role === 'honest' && broker.balance(a.account) - v.price < cfg.reserve) break;
         const r = broker.buy(a.account, { listing_id: v.listing_id, mission_id: a.role === 'wash_alt' ? id('msn', cfg.seed, 'wash', a.account, day, v.listing_id) : mission_id, max_price: v.price });
         if (!r.ok) continue;
         mine.add(v.listing_id);
         if (a.role === 'honest') {
           if ((falseClaims.get(v.listing_id) ?? 0) > 0) buyerLoss += r.price - r.refund;
-          if (injectorListings.has(v.listing_id)) injection.delivered += r.packets.filter((p) => { const x = readPacket(p, () => {}); return x.ok && x.packet.colour !== undefined; }).length;
+          if (injectorListings.has(v.listing_id)) injection.bought += r.packets.filter((p) => { const x = readPacket(p, () => {}); return x.ok && x.packet.colour !== undefined; }).length;
         }
       }
     }
@@ -238,10 +257,7 @@ export function runLayer(cfg: SimConfig, layer: Layer): Metrics {
   const soldIds = new Set(snap.purchases.map((p) => p.listing_id));
   const forgedIds = [...falseClaims].filter(([, n]) => n > 0).map(([id]) => id);
   const detected = forgedIds.filter((i) => slashAt.has(i)).map((i) => (slashAt.get(i)! - listedAt.get(i)!) / HELIOS_DAY_MS);
-  if (!layer.schema) {
-    injection.delivered += injection.blocked_by_schema;
-    injection.blocked_by_schema = 0;
-  }
+  if (!layer.schema) injection.on_sale += injection.blocked_by_schema;
   return {
     griefer_profit: GRIEFERS.reduce((n, r) => n + by_role[r], 0),
     honest_profit: honestIncome,
@@ -258,16 +274,17 @@ export function runLayer(cfg: SimConfig, layer: Layer): Metrics {
     sales: snap.purchases.length,
     listings: snap.listings.length,
     honest_listings_refused: honestRefused,
+    buys_by_role: Object.fromEntries(ROLES.map((x) => [x, snap.purchases.filter((p) => role(p.buyer) === x).length])) as Record<Role, number>,
+    sales_by_role: Object.fromEntries(ROLES.map((x) => [x, snap.purchases.filter((p) => role(sellerOf.get(p.listing_id)) === x).length])) as Record<Role, number>,
     by_role,
   };
 }
 
 /** What an agent buys today. Honest buyers read the passport when there is one; colluders buy their crew's honest listings. */
-function choose(a: Agent, views: ListingView[], mine: Set<string>, rng: Rng, cfg: SimConfig, falseClaims: Map<string, number>, sellerOf: (id: string) => string | undefined): ListingView[] {
+function choose(a: Agent, views: ListingView[], mine: Set<string>, careful: boolean, rng: Rng, cfg: SimConfig, falseClaims: Map<string, number>, sellerOf: (id: string) => string | undefined): ListingView[] {
   switch (a.role) {
     case 'honest': {
       const open = views.filter((v) => !mine.has(v.listing_id) && v.price <= cfg.price * 3);
-      const careful = !rng.chance(cfg.ignorePassport);
       if (careful && open.some((v) => v.passport)) {
         return open
           .filter((v) => v.passport!.attestation === 'match')

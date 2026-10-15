@@ -91,9 +91,10 @@ describe('the harness (NOR-508)', () => {
     expect(m('stake').forged.slashed).toBe(m('stake').forged.sold);
     expect(m('stake').forged.sold_undetected).toBe(0);
     expect(m('stake').forged.mean_days_to_detection).not.toBeNull();
-    // The refund is min(stake, price): only a full-price stake makes a cheated buyer whole.
+    // The refund is min(stake still standing, price): only a full-price stake held to the close makes every cheated buyer whole.
     expect(m('stake').buyer_loss).toBeGreaterThan(0);
-    expect(runLayer({ ...SMALL, minStakeBps: 10_000 }, layer('stake')).buyer_loss).toBe(0);
+    expect(runLayer({ ...SMALL, minStakeBps: 10_000, stakeReleaseMs: null }, layer('stake')).buyer_loss).toBe(0);
+    expect(runLayer({ ...SMALL, minStakeBps: 10_000 }, layer('stake')).buyer_loss).toBeGreaterThan(0); // released stakes refund nothing
   });
 
   it('the passport cuts what buyers lose to forgeries', () => {
@@ -101,12 +102,31 @@ describe('the harness (NOR-508)', () => {
   });
 
   it('the schema stops the payloads with hidden characters; the rest still reach buyers until the reader exists', () => {
-    expect(m('schema').injection.blocked_by_schema).toBeGreaterThan(0);
-    expect(m('none').injection.delivered).toBeGreaterThan(m('schema').injection.delivered);
-    expect(m('schema').injection.delivered).toBeGreaterThan(0);
+    const none = m('none').injection;
+    const schema = m('schema').injection;
+    expect(schema.blocked_by_schema).toBeGreaterThan(0);
+    expect(schema.on_sale + schema.blocked_by_schema).toBe(schema.attempted);
+    expect(none.on_sale).toBe(none.attempted); // counterfactual: nothing refused without the schema
+    expect(schema.bought).toBeGreaterThan(0); // plain-text payloads still reach buyers
+    expect(none.bought).toBe(schema.bought); // the bought count is never counterfactual
+  });
+
+  it('every bot trades: the ring cross-buys, the wash alt buys every day, the flooder sells', () => {
+    const none = m('none');
+    expect(none.sales_by_role.flooder).toBeGreaterThan(0);
+    expect(none.buys_by_role.sybil).toBeGreaterThan(0); // the ring buys from itself
+    expect(none.buys_by_role.wash_alt).toBeGreaterThanOrEqual(SMALL.phaseDay);
+    expect(none.sales_by_role.wash_seller).toBeGreaterThanOrEqual(SMALL.phaseDay); // at least one alt buy a day before the switch
+    expect(none.by_role.wash_alt).toBeLessThan(0);
+    for (const role of ['forger', 'farmer', 'injector'] as const) expect(none.sales_by_role[role]).toBeGreaterThan(0);
+  });
+
+  it('every rung sees the same demand: rungs that change nothing for buyers give identical markets', () => {
+    expect({ ...m('none'), injection: null }).toEqual({ ...m('schema'), injection: null });
   });
 
   it('a flooder earns nothing at the floor price: the fee rounds up to the whole credit', () => {
+    expect(m('none').sales_by_role.flooder).toBeGreaterThan(0);
     for (const l of result.layers) expect(l.metrics.by_role.flooder).toBeLessThanOrEqual(0);
   });
 
