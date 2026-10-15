@@ -11,7 +11,7 @@ import { Ids } from '../protocol/ids';
 import { INTEL_CLASSES, type IntelClass } from '../protocol/vocab';
 import {
   apply,
-  balanceOf,
+  backing,
   check,
   classOf,
   DEFAULT_FEE_BPS,
@@ -26,6 +26,7 @@ import {
   MAX_PRICE,
   purchaseKey,
   slotKey,
+  spendable,
   type Listing,
   type MarketEventT,
   type MarketState,
@@ -229,6 +230,7 @@ export class Broker {
     if (!Number.isInteger(this.cfg.feeBps) || this.cfg.feeBps < 0 || this.cfg.feeBps > 10_000) throw new Error('broker: feeBps must be an integer from 0 to 10000');
     if (!positive(this.cfg.windowMs) || !Object.values(this.cfg.limits).every(positive)) throw new Error('broker: windowMs and limits must be positive integers');
     if (!Number.isInteger(t.minStakeBps) || t.minStakeBps < 0 || t.minStakeBps > 10_000) throw new Error('broker: trust.minStakeBps must be an integer from 0 to 10000');
+    if (t.stakeReleaseMs !== null && !positive(t.stakeReleaseMs)) throw new Error('broker: trust.stakeReleaseMs must be a positive integer or null');
     if (!positive(t.halfLifeMs) || !Object.values(t.weights).every((w) => Number.isFinite(w) && w >= 0)) throw new Error('broker: trust.halfLifeMs must be a positive integer and weights non-negative');
     this.state = this.reload();
   }
@@ -283,7 +285,7 @@ export class Broker {
       burned: s.burned,
       accounts: [...s.balances.entries()]
         .sort(([a], [b]) => (a < b ? -1 : 1))
-        .map(([account, balance]) => ({ account, balance, locked: this.locked(account), reputation: reputationOf(s, account, now, this.cfg.trust) })),
+        .map(([account]) => ({ account, balance: this.balance(account), locked: this.locked(account), reputation: reputationOf(s, account, now, this.cfg.trust) })),
       listings: [...s.listings.values()].map((l) => ({
         listing_id: l.listing_id,
         seller: l.seller,
@@ -347,10 +349,14 @@ export class Broker {
     return rep;
   }
 
-  /** Stake an account has bonded on listings and not lost. */
+  /** Stake an account has bonded on listings and not yet had back: neither slashed nor past its release. */
   locked(account: string): number {
+    const now = this.deps.now();
     let n = 0;
-    for (const [id, stake] of this.state.locked) if (this.state.listings.get(id)!.seller === account) n += stake;
+    for (const [id, stake] of this.state.locked) {
+      const l = this.state.listings.get(id)!;
+      if (l.seller === account && l.release_at > now) n += stake;
+    }
     return n;
   }
 
@@ -373,8 +379,9 @@ export class Broker {
     return ref !== undefined && held ? { ref, owner: held.owner, attestation: held.attestation } : null;
   }
 
+  /** What an account can spend now, stakes already released included. */
   balance(account: string): number {
-    return balanceOf(this.state, account);
+    return spendable(this.state, account, this.deps.now());
   }
 
   // ------------------------------------------------------------ per account
@@ -456,6 +463,7 @@ export class Broker {
       intel_class,
       price,
       stake,
+      release_at: t.stakeReleaseMs === null ? this.deps.closes_at : Math.min(at + t.stakeReleaseMs, this.deps.closes_at),
       packets: checked,
     });
     return { ok: true, listing: this.view(this.state.listings.get(listing_id)!, seller), replayed: false };
@@ -502,8 +510,10 @@ export class Broker {
     if (l.price > max_price) return fail('price_above_max');
     if (this.balance(buyer) < l.price) return fail('insufficient_credits');
     // The sale delivers a claim the seller's own oracle log contradicts: proven false (R3).
-    const refund = Math.min(l.stake, l.price);
-    const slash = this.cfg.trust.slashing && forged(l) ? { refund, burned: l.stake - refund } : null;
+    // Only the stake still standing behind the listing pays: none once its quiet period has passed.
+    const b = backing(this.state, l, at);
+    const refund = Math.min(b, l.price);
+    const slash = this.cfg.trust.slashing && forged(l) ? { refund, burned: b - refund } : null;
     this.commit({ type: 'bought', season_id: this.deps.season_id, at, listing_id, buyer, mission_id, price: l.price, fee: feeOf(l.price, this.cfg.feeBps), slash });
     return this.receipt(this.state.purchases.get(purchaseKey(buyer, mission_id, listing_id))!, false);
   }

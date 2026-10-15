@@ -149,8 +149,8 @@ ADR-CG-016 R2 and R3. Code: `trust.ts` (pure), wired in `broker.ts`. Every numbe
 
 | Part | What it does | Switch (`config.trust`) |
 |---|---|---|
-| **Stake** | `list` takes `stake` (default 0). It is locked from the seller's balance until the season closes. Must be at least `ceil(price × minStakeBps / 10000)`; default minimum 0. | `stake`: off refuses any stake (`stake_disabled`) |
-| **Slashing** | A listing with any claim the seller's own run contradicts (`own_run_match: mismatch`) is a forgery (R3). Its first sale carries the slash on the same `bought` event, so a crash can never store one without the other: the stake refunds that buyer, exactly `min(stake, price)`, the rest is burned, and the listing is withdrawn (`listing_withdrawn`, hidden from `browse`). The buyer's retry is still a free replay and shows the refund. | `slashing` |
+| **Stake** | `list` takes `stake` (default 0). It is locked from the seller's balance for a quiet period (`stakeReleaseMs`, default 3 Helios days, capped at the season's close; `null` holds it until the close). With no slash in that time it goes back to the seller and stops backing the listing: the passport then shows stake 0. The listing's `release_at` is stored on the event. Must be at least `ceil(price × minStakeBps / 10000)`; default minimum 0. | `stake`: off refuses any stake (`stake_disabled`) |
+| **Slashing** | A listing with any claim the seller's own run contradicts (`own_run_match: mismatch`) is a forgery (R3). Its first sale carries the slash on the same `bought` event, so a crash can never store one without the other: the stake still standing behind the listing refunds that buyer, exactly `min(stake, price)`, the rest is burned (a forgery sold after its release refunds nothing, but is still withdrawn and still costs reputation), and the listing is withdrawn (`listing_withdrawn`, hidden from `browse`). The buyer's retry is still a free replay and shows the refund. | `slashing` |
 | **Reputation** | Per seller, at `now`: for each unslashed listing, `(sale × distinct buyers × price + stake × min(stake, price)) / 100 + corroboration × claims another player's run attested exactly`; less `slash` per slash. Money counts per 100 credits, so cheap listings and sybil buyers earn little (ten 1-credit sybil buys: +1). Each term halves every `halfLifeMs` since the listing (or the slash). Rounded; can be negative. Defaults: sale 0 (the NOR-508 sim showed a sybil ring buys the sales term; see `src/sim/README.md`), stake 20, corroboration 5, slash 100; half-life 7 Helios days. | `reputation`: off shows `null` |
 | **Passport** | `ListingView.passport`: attestation (`match`/`mismatch`), seller reputation, stake, age, claims corroborated, claims contradicted. `Receipt.passports`, one per packet: the same plus the corroboration count and `contradictions: { own_log, organic }`. | `passport`: off shows `null` |
 
@@ -166,7 +166,7 @@ ADR-CG-016 R2 and R3. Code: `trust.ts` (pure), wired in `broker.ts`. Every numbe
 
 Credit balances carry from one season to the next (decision 2026-10-09). Listings, purchases, attestations and reputation stay in their season.
 
-* `closing()` (host only) returns, once `now >= closes_at`, each account's balance plus its stakes still locked, which are released. `fund` refuses new funding from the close, so the closing balances are final.
+* `closing()` (host only) returns, once `now >= closes_at`, each account's balance; every stake has been released by then. `fund` refuses new funding from the close, so the closing balances are final.
 * The next season's broker takes them with `carry(closing)` (host only): one `carried` event, from one predecessor only, since a season's closing already holds everything it carried in. The same balances again are a replay; anything else throws.
 * Carried credits count as minted in the new season, so conservation holds per season.
 

@@ -49,8 +49,10 @@ export const MarketEvent = z.discriminatedUnion('type', [
     intel_type: z.enum(INTEL_TYPES),
     intel_class: z.enum(INTEL_CLASSES).nullable(),
     price: z.int().min(1).max(MAX_PRICE),
-    /** Locked from the seller's balance until the season closes, unless slashed. */
+    /** Locked from the seller's balance until `release_at`, unless slashed. */
     stake: z.int().min(0).max(MAX_PRICE),
+    /** When the stake goes back to the seller if nothing slashed it: a quiet period, at most the season's close. Stored, so history never depends on later configuration. */
+    release_at: z.int().min(0),
     packets: z.array(z.strictObject({ packet: Packet, own_run_match: z.enum(OWN_RUN) })).min(1).max(MAX_LISTING_PACKETS),
   }),
   /**
@@ -85,6 +87,7 @@ export interface Listing {
   intel_class: IntelClass | null;
   price: number;
   stake: number;
+  release_at: number;
   packets: { packet: PacketT; own_run_match: (typeof OWN_RUN)[number] }[];
   listed_at: number;
 }
@@ -125,7 +128,7 @@ export interface MarketState {
   /** Slashed stake that refunded nobody. Gone. */
   burned: number;
   balances: Map<string, number>;
-  /** listing_id -> stake still locked (not slashed). */
+  /** listing_id -> stake still locked: neither slashed nor released. Released lazily, as events pass `release_at`. */
   locked: Map<string, number>;
   slashes: Map<string, Slash>;
   /** from_season -> what was carried in. */
@@ -189,6 +192,20 @@ export const slotKey = (ref: string, type: IntelType, cls: IntelClass | null) =>
 export const purchaseKey = (buyer: string, missionId: string, listingId: string) => `${buyer}:${missionId}:${listingId}`;
 
 export const balanceOf = (s: MarketState, account: string) => s.balances.get(account) ?? 0;
+/** Stake on listings past their `release_at` and not yet moved back to the seller's balance. */
+export function released(s: MarketState, account: string, at: number): number {
+  let n = 0;
+  for (const [id, stake] of s.locked) {
+    const l = s.listings.get(id)!;
+    if (l.seller === account && l.release_at <= at) n += stake;
+  }
+  return n;
+}
+/** What an account can spend at `at`: its balance plus any stake released by then. */
+export const spendable = (s: MarketState, account: string, at: number) => balanceOf(s, account) + released(s, account, at);
+/** The stake still standing behind a listing at `at`: none once it is slashed or released. */
+export const backing = (s: MarketState, l: Listing, at: number) => (s.locked.has(l.listing_id) && l.release_at > at ? l.stake : 0);
+
 export const witnessKey = (f: FactT) => `${f.intel_type}:${subject(f)}`;
 /** A listing with any claim its seller's own run contradicts: a forgery (ADR-CG-016 R3). */
 export const forged = (l: Listing) => l.packets.some((x) => x.own_run_match === 'mismatch');
@@ -225,7 +242,8 @@ export function check(s: MarketState, e: MarketEventT): string | null {
         if (p.intel_type !== e.intel_type || classOf(p) !== e.intel_class) return 'mixed listing';
       }
       if (s.slots.has(slotKey(e.attestation_ref, e.intel_type, e.intel_class))) return 'run already listed this type and class';
-      if (balanceOf(s, e.seller) < e.stake) return 'seller cannot cover the stake';
+      if (e.release_at < e.at) return 'stake released before it was listed';
+      if (spendable(s, e.seller, e.at) < e.stake) return 'seller cannot cover the stake';
       return null;
     }
 
@@ -237,10 +255,11 @@ export function check(s: MarketState, e: MarketEventT): string | null {
       if (e.buyer === l.seller) return 'seller bought own listing';
       if (s.slashes.has(e.listing_id)) return 'listing withdrawn';
       if (s.purchases.has(purchaseKey(e.buyer, e.mission_id, e.listing_id))) return 'purchase made twice';
-      if (balanceOf(s, e.buyer) < e.price) return 'buyer overdrawn';
+      if (spendable(s, e.buyer, e.at) < e.price) return 'buyer overdrawn';
       if (e.slash) {
         if (!forged(l)) return 'slashed a listing its own run does not contradict';
-        if (e.slash.refund !== Math.min(l.stake, l.price) || e.slash.burned !== l.stake - e.slash.refund) return 'slash does not split the stake';
+        const b = backing(s, l, e.at);
+        if (e.slash.refund !== Math.min(b, l.price) || e.slash.burned !== b - e.slash.refund) return 'slash does not split the stake';
       }
       return null;
     }
@@ -262,6 +281,14 @@ export function apply(s: MarketState, e: MarketEventT): void {
   if (why) throw new MissionError('log_corrupt', `${s.season_id} seq ${e.seq}: ${why}`);
   s.seq = e.seq;
   const credit = (account: string, n: number) => s.balances.set(account, balanceOf(s, account) + n);
+  // Stakes whose quiet period ended before this event go back to their sellers first.
+  for (const [id, stake] of s.locked) {
+    const l = s.listings.get(id)!;
+    if (l.release_at <= e.at) {
+      s.locked.delete(id);
+      credit(l.seller, stake);
+    }
+  }
   switch (e.type) {
     case 'funded':
       s.funds.set(e.ref, { account: e.account, amount: e.amount });
@@ -285,6 +312,7 @@ export function apply(s: MarketState, e: MarketEventT): void {
         intel_class: e.intel_class,
         price: e.price,
         stake: e.stake,
+        release_at: e.release_at,
         packets: e.packets,
         listed_at: e.at,
       });
@@ -299,7 +327,7 @@ export function apply(s: MarketState, e: MarketEventT): void {
       credit(l.seller, e.price - e.fee);
       s.platform += e.fee;
       if (e.slash) {
-        s.locked.delete(e.listing_id);
+        s.locked.delete(e.listing_id); // already gone if the stake was released
         s.slashes.set(e.listing_id, { listing_id: e.listing_id, buyer: e.buyer, mission_id: e.mission_id, refund: e.slash.refund, burned: e.slash.burned, at: e.at });
         credit(e.buyer, e.slash.refund);
         s.burned += e.slash.burned;

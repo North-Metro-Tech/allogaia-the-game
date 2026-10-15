@@ -1,7 +1,7 @@
 import { HELIOS_DAY_MS } from '../content/calendar';
 import { factOf, type PacketT } from '../intel/packet';
 import { canonical } from '../protocol/canonical';
-import { forged, witnessKey, type Listing, type MarketState } from './market';
+import { backing, forged, witnessKey, type Listing, type MarketState } from './market';
 
 /**
  * Trust layer v0 (NOR-507; ADR-CG-016 R2): reputation and the trust passport, read
@@ -21,6 +21,12 @@ export interface TrustConfig {
   passport: boolean;
   /** Least stake a listing must bond, in basis points of its price (with `stake` on). */
   minStakeBps: number;
+  /**
+   * A stake goes back to its seller after this long with no slash (a quiet period), or at the season's close if
+   * sooner. Null: held until the close. Longer than the time a forgery takes to be caught (NOR-508: 3 to 5 days),
+   * shorter than a season, so honest traders' credit is not frozen all season.
+   */
+  stakeReleaseMs: number | null;
   /** Reputation halves over this much game time. */
   halfLifeMs: number;
   /** Per 100 credits paid by distinct buyers, per 100 credits staked (up to the price), per corroborated claim, per slash (subtracted). */
@@ -33,6 +39,7 @@ export const DEFAULT_TRUST: TrustConfig = {
   reputation: true,
   passport: true,
   minStakeBps: 0,
+  stakeReleaseMs: 3 * HELIOS_DAY_MS,
   halfLifeMs: 7 * HELIOS_DAY_MS,
   // sale: 0. ADR-CG-016 does not weigh sales, and the NOR-508 sim shows why: a sybil ring cross-buying its own listings
   // tops the ranking and takes honest sellers' market (sim/results, README "Findings"). The knob stays for experiments.
@@ -94,6 +101,7 @@ export interface ListingPassport {
   /** `mismatch` if any claim contradicts the seller's own run. */
   attestation: 'match' | 'mismatch';
   seller_reputation: number | null;
+  /** Stake standing behind the listing now: 0 once released or slashed. */
   stake: number;
   /** Since the run resolved, from the coarse `observed_at`. */
   age_ms: number;
@@ -107,6 +115,7 @@ export interface ListingPassport {
 export interface PacketPassport {
   attestation: 'match' | 'mismatch';
   seller_reputation: number | null;
+  /** Stake standing behind the listing now: 0 once released or slashed. */
   stake: number;
   age_ms: number;
   /** Other players whose runs attested exactly this. */
@@ -135,7 +144,7 @@ export function packetPassports(
     return {
       attestation: x.own_run_match,
       seller_reputation: rep,
-      stake: l.stake,
+      stake: backing(s, l, now),
       age_ms: Math.max(0, now - observedAt),
       corroboration: w.corroboration,
       contradictions: { own_log: x.own_run_match === 'mismatch', organic: w.organic },
@@ -156,7 +165,7 @@ export function listingPassport(
   return {
     attestation: forged(l) ? 'mismatch' : 'match',
     seller_reputation: each[0]!.seller_reputation,
-    stake: l.stake,
+    stake: each[0]!.stake,
     age_ms: each[0]!.age_ms,
     corroborated: each.filter((p) => p.corroboration > 0).length,
     contradicted: each.filter((p) => p.contradictions.organic > 0).length,

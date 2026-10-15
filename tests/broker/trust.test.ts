@@ -122,6 +122,60 @@ describe('slashing', () => {
   });
 });
 
+describe('stake release', () => {
+  const QUIET = DEFAULT_TRUST.stakeReleaseMs!;
+
+  it('goes back to the seller after the quiet period with no slash, and stops backing the listing', () => {
+    const m = staked();
+    const l = list(m, [RUN.warning], 20, 30);
+    m.clock.t += QUIET - 1;
+    expect(m.broker.locked(SELLER)).toBe(30);
+    expect(m.broker.balance(SELLER)).toBe(70);
+    m.clock.t += 1;
+    expect(m.broker.locked(SELLER)).toBe(0);
+    expect(m.broker.balance(SELLER)).toBe(100);
+    expect((m.broker.browse(BUYER) as { listings: ListingView[] }).listings.find((v) => v.listing_id === l.listing_id)!.passport).toMatchObject({ stake: 0 });
+    // Spendable at once, before any event moves it: the released stake covers the next listing's.
+    expect(m.broker.list(SELLER, { packets: [wire(RUN.location, m.ref)], price: 100, stake: 100 }).ok).toBe(true);
+    expect(conserved(m.broker)).toBe(true);
+  });
+
+  it('a forgery sold after release is still withdrawn, with nothing left to refund', () => {
+    const m = staked();
+    const l = list(m, [LIE], 20, 30);
+    m.clock.t += QUIET;
+    expect(m.broker.buy(BUYER, buyReq(l.listing_id))).toMatchObject({ ok: true, refund: 0, balance: 80 });
+    expect(m.events().at(-1)).toMatchObject({ slash: { refund: 0, burned: 0 } });
+    expect(m.broker.balance(SELLER)).toBe(100 + 18);
+    expect(m.broker.snapshot().listings[0]!.slashed).toBe(true);
+    expect(conserved(m.broker)).toBe(true);
+  });
+
+  it('is capped at the season close, and can be switched off to hold until it', () => {
+    const late = staked();
+    late.clock.t = CLOSES_AT - 1000;
+    list(late, [RUN.warning], 20, 30);
+    expect(late.events().at(-1)).toMatchObject({ type: 'listed', release_at: CLOSES_AT });
+    const held = staked({ config: { trust: { stakeReleaseMs: null } } });
+    list(held, [RUN.warning], 20, 30);
+    held.clock.t += 10 * QUIET;
+    expect(held.broker.locked(SELLER)).toBe(30);
+    expect(held.events().at(-1)).toMatchObject({ release_at: CLOSES_AT });
+  });
+
+  it('the ledger refuses a refund paid from a stake already released, and a release dated before its listing', () => {
+    const m = staked();
+    const l = list(m, [LIE], 20, 30);
+    m.clock.t += QUIET;
+    m.broker.buy(BUYER, buyReq(l.listing_id));
+    const log = m.events();
+    const fold = (x: MarketEventT[]) => code(() => foldMarket(SEASON, x));
+    expect(fold(log)).toBe('ok');
+    expect(fold(log.map((e) => (e.type === 'bought' ? { ...e, slash: { refund: 20, burned: 10 } } : e)))).toBe('log_corrupt');
+    expect(fold(log.map((e) => (e.type === 'listed' ? { ...e, release_at: e.at - 1 } : e)))).toBe('log_corrupt');
+  });
+});
+
 describe('the ledger refuses', () => {
   /** A slashed sale's log, to tamper with. */
   function slashedLog() {
