@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 380" width="760" height="380" role="img" aria-label="Trust layers stacked: griefer profit, buyer loss and honest seller income per layer, seed allogaia-01">
+<style>
+  svg { --surface:#fcfcfb; --ink:#0b0b0b; --ink2:#52514e; --grid:#e4e3df; --s0:#2a78d6; --s1:#eb6834; --s2:#1baf7a; font-family: system-ui, sans-serif; }
+  @media (prefers-color-scheme: dark) { svg { --surface:#1a1a19; --ink:#f0efec; --ink2:#c3c2b7; --grid:#3a3a37; --s0:#3987e5; --s1:#d95926; --s2:#199e70; } }
+  .bg { fill: var(--surface); } .t { fill: var(--ink); font-size: 15px; font-weight: 600; } .l { fill: var(--ink2); font-size: 11px; }
+  .g { stroke: var(--grid); stroke-width: 1; } .z { stroke: var(--ink2); stroke-width: 1; }
+  .b0 { fill: var(--s0); } .b1 { fill: var(--s1); } .b2 { fill: var(--s2); }
+  .nb { fill: none; stroke: var(--ink2); stroke-dasharray: 3 3; }
+</style>
+<rect class="bg" width="760" height="380" rx="8"/>
+<text class="t" x="64" y="24">Trust layers stacked (seed allogaia-01, 20 Helios days)</text>
+<rect class="b0" x="64" y="34" width="10" height="10" rx="2"/><text class="l" x="78" y="43">Griefer profit</text>
+<rect class="b1" x="234" y="34" width="10" height="10" rx="2"/><text class="l" x="248" y="43">Buyer loss</text>
+<rect class="b2" x="404" y="34" width="10" height="10" rx="2"/><text class="l" x="418" y="43">Honest seller income</text>
+<line class="z" x1="64" x2="744" y1="308" y2="308"/><text class="l" x="58" y="312" text-anchor="end">0</text>
+<line class="g" x1="64" x2="744" y1="224" y2="224"/><text class="l" x="58" y="228" text-anchor="end">5000</text>
+<line class="g" x1="64" x2="744" y1="140" y2="140"/><text class="l" x="58" y="144" text-anchor="end">10000</text>
+<line class="g" x1="64" x2="744" y1="56" y2="56"/><text class="l" x="58" y="60" text-anchor="end">15000</text>
+<rect class="b0" x="84.66666666666666" y="219.3632" width="22" height="88.6368" rx="2"><title>None: Griefer profit 5276</title></rect>
+<rect class="b1" x="108.66666666666666" y="234.5672" width="22" height="73.43279999999999" rx="2"><title>None: Buyer loss 4371</title></rect>
+<rect class="b2" x="132.66666666666666" y="168.59359999999998" width="22" height="139.40640000000002" rx="2"><title>None: Honest seller income 8298</title></rect>
+<text class="l" x="120.66666666666666" y="326" text-anchor="middle">None</text>
+<rect class="b0" x="197.99999999999997" y="219.3632" width="22" height="88.6368" rx="2"><title>+ Schema: Griefer profit 5276</title></rect>
+<rect class="b1" x="221.99999999999997" y="234.5672" width="22" height="73.43279999999999" rx="2"><title>+ Schema: Buyer loss 4371</title></rect>
+<rect class="b2" x="245.99999999999997" y="168.59359999999998" width="22" height="139.40640000000002" rx="2"><title>+ Schema: Honest seller income 8298</title></rect>
+<text class="l" x="233.99999999999997" y="326" text-anchor="middle">+ Schema</text>
+<rect class="b0" x="311.3333333333333" y="219.3632" width="22" height="88.6368" rx="2"><title>+ Sandbox (NOR-504): Griefer profit 5276</title></rect>
+<rect class="b1" x="335.3333333333333" y="234.5672" width="22" height="73.43279999999999" rx="2"><title>+ Sandbox (NOR-504): Buyer loss 4371</title></rect>
+<rect class="b2" x="359.3333333333333" y="168.59359999999998" width="22" height="139.40640000000002" rx="2"><title>+ Sandbox (NOR-504): Honest seller income 8298</title></rect>
+<rect class="nb" x="294.66666666666663" y="52" width="105.33333333333333" height="260" rx="4"><title>+ Sandbox (NOR-504): not built yet, same as the layer below</title></rect>
+<text class="l" x="347.3333333333333" y="326" text-anchor="middle">+ Sandbox</text>
+<text class="l" x="347.3333333333333" y="339" text-anchor="middle">(NOR-504) (not</text>
+<text class="l" x="347.3333333333333" y="352" text-anchor="middle">built)</text>
+<rect class="b0" x="424.6666666666667" y="219.3632" width="22" height="88.6368" rx="2"><title>+ Reader/planner (NOR-505): Griefer profit 5276</title></rect>
+<rect class="b1" x="448.6666666666667" y="234.5672" width="22" height="73.43279999999999" rx="2"><title>+ Reader/planner (NOR-505): Buyer loss 4371</title></rect>
+<rect class="b2" x="472.6666666666667" y="168.59359999999998" width="22" height="139.40640000000002" rx="2"><title>+ Reader/planner (NOR-505): Honest seller income 8298</title></rect>
+<rect class="nb" x="408" y="52" width="105.33333333333333" height="260" rx="4"><title>+ Reader/planner (NOR-505): not built yet, same as the layer below</title></rect>
+<text class="l" x="460.6666666666667" y="326" text-anchor="middle">+ Reader/planner</text>
+<text class="l" x="460.6666666666667" y="339" text-anchor="middle">(NOR-505) (not</text>
+<text class="l" x="460.6666666666667" y="352" text-anchor="middle">built)</text>
+<rect class="b0" x="537.9999999999999" y="273.1904" width="22" height="34.80959999999999" rx="2"><title>+ Reputation &amp; passport: Griefer profit 2072</title></rect>
+<rect class="b1" x="561.9999999999999" y="293.7368" width="22" height="14.263199999999983" rx="2"><title>+ Reputation &amp; passport: Buyer loss 849</title></rect>
+<rect class="b2" x="585.9999999999999" y="121.4192" width="22" height="186.5808" rx="2"><title>+ Reputation &amp; passport: Honest seller income 11106</title></rect>
+<text class="l" x="573.9999999999999" y="326" text-anchor="middle">+ Reputation &amp;</text>
+<text class="l" x="573.9999999999999" y="339" text-anchor="middle">passport</text>
+<rect class="b0" x="651.3333333333333" y="278.33119999999997" width="22" height="29.668800000000033" rx="2"><title>+ Stake &amp; slashing: Griefer profit 1766</title></rect>
+<rect class="b1" x="675.3333333333333" y="301.7" width="22" height="6.300000000000011" rx="2"><title>+ Stake &amp; slashing: Buyer loss 375</title></rect>
+<rect class="b2" x="699.3333333333333" y="185.8304" width="22" height="122.1696" rx="2"><title>+ Stake &amp; slashing: Honest seller income 7272</title></rect>
+<text class="l" x="687.3333333333333" y="326" text-anchor="middle">+ Stake &amp;</text>
+<text class="l" x="687.3333333333333" y="339" text-anchor="middle">slashing</text>
+<text class="l" x="16" y="46">credits</text>
+</svg>

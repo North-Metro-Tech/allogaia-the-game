@@ -166,7 +166,17 @@ describe('the ledger refuses', () => {
 });
 
 describe('reputation', () => {
-  const w = DEFAULT_TRUST.weights;
+  // The sales term is off by default (the NOR-508 sim showed a sybil ring buys it); switched on here to test it.
+  const SALES = { config: { trust: { weights: { sale: 10 } } } };
+  const w = { ...DEFAULT_TRUST.weights, sale: 10 };
+
+  it('ignores sales by default', () => {
+    expect(DEFAULT_TRUST.weights.sale).toBe(0);
+    const m = staked({}, 300, 300);
+    const l = list(m, [RUN.warning], 100, 0);
+    m.broker.buy(BUYER, buyReq(l.listing_id));
+    expect(m.broker.reputation(SELLER)).toBe(0);
+  });
 
   it('grows with what distinct buyers paid, stake bonded and corroborated claims, per 100 credits', () => {
     const m = staked({}, 300);
@@ -175,7 +185,7 @@ describe('reputation', () => {
     const bonded = staked({}, 300);
     list(bonded, [RUN.warning], 100, 250);
     expect(bonded.broker.reputation(SELLER)).toBe(w.stake); // counted up to the price
-    const sold = staked({}, 300, 300);
+    const sold = staked(SALES, 300, 300);
     const l = list(sold, [RUN.warning], 100, 0);
     sold.broker.buy(BUYER, buyReq(l.listing_id));
     sold.broker.buy(BUYER, buyReq(l.listing_id, { mission_id: 'msn_buyer00002' })); // the same buyer again: no more reputation
@@ -190,7 +200,7 @@ describe('reputation', () => {
   });
 
   it('is dear to farm: cheap listings and sybil buyers earn almost nothing', () => {
-    const m = staked({}, 300);
+    const m = staked(SALES, 300);
     for (const f of [RUN.warning, RUN.location, RUN.event]) list(m, [f], 1, 1);
     const id = (m.broker.browse(BUYER) as { listings: ListingView[] }).listings[0]!.listing_id;
     for (let i = 0; i < 10; i++) {
@@ -203,7 +213,7 @@ describe('reputation', () => {
   });
 
   it('falls on a slash, below zero, and every part decays over the half-life', () => {
-    const m = staked({}, 300, 300);
+    const m = staked(SALES, 300, 300);
     const honest = list(m, [RUN.warning], 100, 100);
     m.broker.buy(BUYER, buyReq(honest.listing_id));
     const lie = list(m, [LIE], 100, 100);

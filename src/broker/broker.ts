@@ -334,7 +334,17 @@ export class Broker {
 
   /** A seller's reputation now (host only; buyers read it from the passport). */
   reputation(account: string): number {
-    return reputationOf(this.state, account, this.deps.now(), this.cfg.trust);
+    return this.cachedReputation(account);
+  }
+
+  /** Reputation is a pure function of the log and the clock, so it is cached until either moves (a browse builds one passport per listing). */
+  private repCache = { seq: -1, at: -1, map: new Map<string, number>() };
+  private cachedReputation(account: string): number {
+    const now = this.deps.now();
+    if (this.repCache.seq !== this.state.seq || this.repCache.at !== now) this.repCache = { seq: this.state.seq, at: now, map: new Map() };
+    let rep = this.repCache.map.get(account);
+    if (rep === undefined) this.repCache.map.set(account, (rep = reputationOf(this.state, account, now, this.cfg.trust)));
+    return rep;
   }
 
   /** Stake an account has bonded on listings and not lost. */
@@ -514,7 +524,7 @@ export class Broker {
       own_run_match: l.packets.some((x) => x.own_run_match === 'mismatch') ? 'mismatch' : 'match',
       observed_at: this.observedAt(l),
       listed_at: coarse(l.listed_at),
-      passport: this.cfg.trust.passport ? listingPassport(this.state, l, viewer, this.observedAt(l), this.deps.now(), this.cfg.trust) : null,
+      passport: this.cfg.trust.passport ? listingPassport(this.state, l, viewer, this.observedAt(l), this.deps.now(), this.cfg.trust, (a) => this.cachedReputation(a)) : null,
     };
   }
 

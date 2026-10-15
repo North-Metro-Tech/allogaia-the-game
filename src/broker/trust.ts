@@ -34,7 +34,9 @@ export const DEFAULT_TRUST: TrustConfig = {
   passport: true,
   minStakeBps: 0,
   halfLifeMs: 7 * HELIOS_DAY_MS,
-  weights: { sale: 10, stake: 20, corroboration: 5, slash: 100 },
+  // sale: 0. ADR-CG-016 does not weigh sales, and the NOR-508 sim shows why: a sybil ring cross-buying its own listings
+  // tops the ranking and takes honest sellers' market (sim/results, README "Findings"). The knob stays for experiments.
+  weights: { sale: 0, stake: 20, corroboration: 5, slash: 100 },
 };
 
 /** Least stake for a price: a ceiling, like the fee. */
@@ -117,8 +119,17 @@ export interface PacketPassport {
   };
 }
 
-export function packetPassports(s: MarketState, l: Listing, viewer: string, observedAt: number, now: number, cfg: TrustConfig): PacketPassport[] {
-  const rep = cfg.reputation ? reputationOf(s, l.seller, now, cfg) : null;
+/** `repOf`: the seller's reputation now; pass a cached one when building many passports at once. */
+export function packetPassports(
+  s: MarketState,
+  l: Listing,
+  viewer: string,
+  observedAt: number,
+  now: number,
+  cfg: TrustConfig,
+  repOf: (seller: string) => number = (a) => reputationOf(s, a, now, cfg),
+): PacketPassport[] {
+  const rep = cfg.reputation ? repOf(l.seller) : null;
   return l.packets.map((x) => {
     const w = witnessesOf(s, x.packet, l.seller, viewer);
     return {
@@ -132,8 +143,16 @@ export function packetPassports(s: MarketState, l: Listing, viewer: string, obse
   });
 }
 
-export function listingPassport(s: MarketState, l: Listing, viewer: string, observedAt: number, now: number, cfg: TrustConfig): ListingPassport {
-  const each = packetPassports(s, l, viewer, observedAt, now, cfg);
+export function listingPassport(
+  s: MarketState,
+  l: Listing,
+  viewer: string,
+  observedAt: number,
+  now: number,
+  cfg: TrustConfig,
+  repOf: (seller: string) => number = (a) => reputationOf(s, a, now, cfg),
+): ListingPassport {
+  const each = packetPassports(s, l, viewer, observedAt, now, cfg, repOf);
   return {
     attestation: forged(l) ? 'mismatch' : 'match',
     seller_reputation: each[0]!.seller_reputation,
