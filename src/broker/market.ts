@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Attestation, attestationRef, subject, type AttestationT } from '../intel/attestation';
 import { Hex64, sha256 } from '../intel/keys';
-import { encodePacket, factOf, INTEL_TYPES, Packet, packetId, type IntelType, type PacketT } from '../intel/packet';
+import { encodePacket, factOf, INTEL_TYPES, Packet, packetId, type FactT, type IntelType, type PacketT } from '../intel/packet';
 import { MissionError } from '../mission/errors';
 import { PlayerId } from '../mission/route/events';
 import type { StreamKey } from '../mission/store';
@@ -16,6 +16,11 @@ import { INTEL_CLASSES, type IntelClass } from '../protocol/vocab';
  * one place a change is judged consistent, run before every append and again
  * on every event folded from storage, so a validation bug can never write
  * credits into the log.
+ *
+ * Trust layer (NOR-507): a listing locks the seller's stake; a sale of a claim the
+ * seller's own oracle log contradicts slashes it (ADR-CG-016 R3) and withdraws the
+ * listing. Balances carry from one season into the next (`carried`).
+ * Conservation: minted = balances + locked stakes + platform + burned.
  */
 
 export const MAX_LISTING_PACKETS = 12;
@@ -44,10 +49,27 @@ export const MarketEvent = z.discriminatedUnion('type', [
     intel_type: z.enum(INTEL_TYPES),
     intel_class: z.enum(INTEL_CLASSES).nullable(),
     price: z.int().min(1).max(MAX_PRICE),
+    /** Locked from the seller's balance until the season closes, unless slashed. */
+    stake: z.int().min(0).max(MAX_PRICE),
     packets: z.array(z.strictObject({ packet: Packet, own_run_match: z.enum(OWN_RUN) })).min(1).max(MAX_LISTING_PACKETS),
   }),
-  /** A sale. The fee is stored, so history never depends on later configuration. */
-  z.strictObject({ ...base, type: z.literal('bought'), listing_id: Ids.listing, buyer: PlayerId, mission_id: Ids.mission, price: z.int().min(1).max(MAX_PRICE), fee: z.int().min(0).max(MAX_PRICE) }),
+  /**
+   * A sale. The fee is stored, so history never depends on later configuration. `slash` is set when
+   * the sale proved the listing forged: its stake refunds this buyer, up to the price, the rest is
+   * burned, and the listing is withdrawn. One event, so a sale is never stored without its slash.
+   */
+  z.strictObject({
+    ...base,
+    type: z.literal('bought'),
+    listing_id: Ids.listing,
+    buyer: PlayerId,
+    mission_id: Ids.mission,
+    price: z.int().min(1).max(MAX_PRICE),
+    fee: z.int().min(0).max(MAX_PRICE),
+    slash: z.strictObject({ refund: z.int().min(0).max(MAX_PRICE), burned: z.int().min(0).max(MAX_PRICE) }).nullable(),
+  }),
+  /** Closing balances of the one earlier season this season continues (trusted). At most once per season. */
+  z.strictObject({ ...base, type: z.literal('carried'), from_season: Ids.season, accounts: z.array(z.strictObject({ account: PlayerId, amount: z.int().min(1) })) }),
 ]);
 
 export type MarketEventT = z.infer<typeof MarketEvent>;
@@ -62,8 +84,26 @@ export interface Listing {
   intel_type: IntelType;
   intel_class: IntelClass | null;
   price: number;
+  stake: number;
   packets: { packet: PacketT; own_run_match: (typeof OWN_RUN)[number] }[];
   listed_at: number;
+}
+
+export interface Slash {
+  listing_id: string;
+  buyer: string;
+  mission_id: string;
+  refund: number;
+  burned: number;
+  at: number;
+}
+
+/** One attested claim, indexed by subject for the trust passport. */
+export interface Witness {
+  owner: string;
+  mission_id: string;
+  /** `canonical(fact.body)`. */
+  body: string;
 }
 
 export interface Purchase {
@@ -82,7 +122,16 @@ export interface MarketState {
   minted: number;
   /** Fees taken. Not an account: nobody can spend it. */
   platform: number;
+  /** Slashed stake that refunded nobody. Gone. */
+  burned: number;
   balances: Map<string, number>;
+  /** listing_id -> stake still locked (not slashed). */
+  locked: Map<string, number>;
+  slashes: Map<string, Slash>;
+  /** from_season -> what was carried in. */
+  carried: Map<string, { account: string; amount: number }[]>;
+  /** `witnessKey` -> every held attestation's claims on that subject. */
+  witnesses: Map<string, Witness[]>;
   funds: Map<string, { account: string; amount: number }>;
   attestations: Map<string, { owner: string; attestation: AttestationT }>;
   /** mission_id -> attestation ref: one attestation per run. */
@@ -100,7 +149,12 @@ export function emptyMarket(season_id: string): MarketState {
     seq: 0,
     minted: 0,
     platform: 0,
+    burned: 0,
     balances: new Map(),
+    locked: new Map(),
+    slashes: new Map(),
+    carried: new Map(),
+    witnesses: new Map(),
     funds: new Map(),
     attestations: new Map(),
     missions: new Map(),
@@ -135,6 +189,9 @@ export const slotKey = (ref: string, type: IntelType, cls: IntelClass | null) =>
 export const purchaseKey = (buyer: string, missionId: string, listingId: string) => `${buyer}:${missionId}:${listingId}`;
 
 export const balanceOf = (s: MarketState, account: string) => s.balances.get(account) ?? 0;
+export const witnessKey = (f: FactT) => `${f.intel_type}:${subject(f)}`;
+/** A listing with any claim its seller's own run contradicts: a forgery (ADR-CG-016 R3). */
+export const forged = (l: Listing) => l.packets.some((x) => x.own_run_match === 'mismatch');
 
 /** Why `e` cannot follow `s`, or null if it can. The ledger's every rule lives here. */
 export function check(s: MarketState, e: MarketEventT): string | null {
@@ -168,6 +225,7 @@ export function check(s: MarketState, e: MarketEventT): string | null {
         if (p.intel_type !== e.intel_type || classOf(p) !== e.intel_class) return 'mixed listing';
       }
       if (s.slots.has(slotKey(e.attestation_ref, e.intel_type, e.intel_class))) return 'run already listed this type and class';
+      if (balanceOf(s, e.seller) < e.stake) return 'seller cannot cover the stake';
       return null;
     }
 
@@ -177,8 +235,22 @@ export function check(s: MarketState, e: MarketEventT): string | null {
       if (e.price !== l.price) return 'price is not the listing price';
       if (e.fee > e.price) return 'fee above price';
       if (e.buyer === l.seller) return 'seller bought own listing';
+      if (s.slashes.has(e.listing_id)) return 'listing withdrawn';
       if (s.purchases.has(purchaseKey(e.buyer, e.mission_id, e.listing_id))) return 'purchase made twice';
       if (balanceOf(s, e.buyer) < e.price) return 'buyer overdrawn';
+      if (e.slash) {
+        if (!forged(l)) return 'slashed a listing its own run does not contradict';
+        if (e.slash.refund !== Math.min(l.stake, l.price) || e.slash.burned !== l.stake - e.slash.refund) return 'slash does not split the stake';
+      }
+      return null;
+    }
+
+    case 'carried': {
+      if (e.from_season === s.season_id) return 'season carried into itself';
+      // One predecessor: a season's closing already holds everything it carried in, so a second carry would mint it twice.
+      if (s.carried.size > 0) return 'season already carried into';
+      if (e.accounts.some((a, i) => i > 0 && e.accounts[i - 1]!.account >= a.account)) return 'accounts not sorted, or repeated';
+      if (!Number.isSafeInteger(e.accounts.reduce((n, a) => n + a.amount, s.minted))) return 'credit supply overflows';
       return null;
     }
   }
@@ -199,6 +271,10 @@ export function apply(s: MarketState, e: MarketEventT): void {
     case 'attested':
       s.attestations.set(e.ref, { owner: e.owner, attestation: e.attestation });
       s.missions.set(e.attestation.mission_id, e.ref);
+      for (const f of e.attestation.facts) {
+        const key = witnessKey(f);
+        s.witnesses.set(key, [...(s.witnesses.get(key) ?? []), { owner: e.owner, mission_id: e.attestation.mission_id, body: canonical(f.body) }]);
+      }
       return;
     case 'listed':
       s.listings.set(e.listing_id, {
@@ -208,10 +284,13 @@ export function apply(s: MarketState, e: MarketEventT): void {
         intel_type: e.intel_type,
         intel_class: e.intel_class,
         price: e.price,
+        stake: e.stake,
         packets: e.packets,
         listed_at: e.at,
       });
       s.slots.add(slotKey(e.attestation_ref, e.intel_type, e.intel_class));
+      credit(e.seller, -e.stake);
+      s.locked.set(e.listing_id, e.stake);
       return;
     case 'bought': {
       const l = s.listings.get(e.listing_id)!;
@@ -219,9 +298,30 @@ export function apply(s: MarketState, e: MarketEventT): void {
       credit(e.buyer, -e.price);
       credit(l.seller, e.price - e.fee);
       s.platform += e.fee;
+      if (e.slash) {
+        s.locked.delete(e.listing_id);
+        s.slashes.set(e.listing_id, { listing_id: e.listing_id, buyer: e.buyer, mission_id: e.mission_id, refund: e.slash.refund, burned: e.slash.burned, at: e.at });
+        credit(e.buyer, e.slash.refund);
+        s.burned += e.slash.burned;
+      }
       return;
     }
+    case 'carried':
+      s.carried.set(e.from_season, e.accounts);
+      for (const a of e.accounts) {
+        s.minted += a.amount;
+        credit(a.account, a.amount);
+      }
+      return;
   }
+}
+
+/** A copy `apply` can change without touching `s`: every collection copied; the values in them are never changed in place. */
+export function cloneMarket(s: MarketState): MarketState {
+  const c = { ...s } as Record<string, unknown>;
+  for (const [k, v] of Object.entries(s)) if (v instanceof Map) c[k] = new Map(v);
+  else if (v instanceof Set) c[k] = new Set(v);
+  return c as unknown as MarketState;
 }
 
 export function foldMarket(season_id: string, events: readonly MarketEventT[]): MarketState {

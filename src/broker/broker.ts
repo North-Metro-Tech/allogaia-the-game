@@ -17,6 +17,7 @@ import {
   DEFAULT_FEE_BPS,
   feeOf,
   foldMarket,
+  forged,
   FundRef,
   listingIdOf,
   MarketEvent,
@@ -31,6 +32,7 @@ import {
   type NewMarketEvent,
   type Purchase,
 } from './market';
+import { DEFAULT_TRUST, listingPassport, minStake, packetPassports, reputationOf, type ListingPassport, type PacketPassport, type TrustConfig } from './trust';
 
 /**
  * Knowledge Broker v0 (NOR-503; ADR-CG-016): a headless market where players
@@ -81,6 +83,9 @@ export const REJECT_REASONS = [
   'self_purchase',
   'price_above_max',
   'insufficient_credits',
+  'stake_below_minimum',
+  'stake_disabled',
+  'listing_withdrawn',
 ] as const;
 export type RejectReason = (typeof REJECT_REASONS)[number];
 
@@ -108,9 +113,11 @@ export interface BrokerConfig {
   windowMs: number;
   /** Calls per account per window, refusals and replays included. */
   limits: { list: number; browse: number; buy: number };
+  /** The trust layer (NOR-507), each part switchable for the simulation. */
+  trust: TrustConfig;
 }
 
-export const DEFAULT_CONFIG: BrokerConfig = { feeBps: DEFAULT_FEE_BPS, windowMs: 3_600_000, limits: { list: 30, browse: 240, buy: 120 } };
+export const DEFAULT_CONFIG: BrokerConfig = { feeBps: DEFAULT_FEE_BPS, windowMs: 3_600_000, limits: { list: 30, browse: 240, buy: 120 }, trust: DEFAULT_TRUST };
 
 export interface BrokerDeps {
   store: EventStore<MarketEventT, NewMarketEvent>;
@@ -123,11 +130,11 @@ export interface BrokerDeps {
   now: () => number;
   /** Required: every rejection is logged (ADR-CG-016 R1). */
   logReject: (e: RejectEntry) => void;
-  config?: { feeBps?: number; windowMs?: number; limits?: Partial<BrokerConfig['limits']> };
+  config?: { feeBps?: number; windowMs?: number; limits?: Partial<BrokerConfig['limits']>; trust?: Partial<Omit<TrustConfig, 'weights'>> & { weights?: Partial<TrustConfig['weights']> } };
 }
 
 const Wire = z.union([z.string(), z.instanceof(Uint8Array)]);
-export const ListRequest = z.strictObject({ packets: z.array(Wire).min(1).max(MAX_LISTING_PACKETS), price: z.int().min(1).max(MAX_PRICE) });
+export const ListRequest = z.strictObject({ packets: z.array(Wire).min(1).max(MAX_LISTING_PACKETS), price: z.int().min(1).max(MAX_PRICE), stake: z.int().min(0).max(MAX_PRICE).default(0) });
 /** GDD §4 buyer flow: search by location and type. */
 export const BrowseQuery = z.strictObject({ intel_type: z.enum(INTEL_TYPES).optional(), intel_class: z.enum(INTEL_CLASSES).optional(), node_id: NodeId.optional() });
 /** One purchase per buyer, mission and listing: the Gate's per-mission rule, so a retried call is a free replay. */
@@ -148,6 +155,8 @@ export interface ListingView {
   observed_at: number;
   /** Rounded down to a `SHOWN_TIME_BUCKET_MS` bucket. */
   listed_at: number;
+  /** Null with the passport switched off. */
+  passport: ListingPassport | null;
 }
 
 export interface Receipt {
@@ -160,7 +169,17 @@ export interface Receipt {
   observed_at: number;
   /** The seller's signed packets, byte for byte: run each through `readPacket` before use. */
   packets: string[];
+  /** One per packet, in the same order. Null with the passport switched off. */
+  passports: PacketPassport[] | null;
+  /** Paid back from the seller's stake when this purchase proved the listing forged. */
+  refund: number;
   replayed: boolean;
+}
+
+/** An ended season's balances, stakes released, as the next season's broker takes them in. */
+export interface ClosingBalances {
+  season_id: string;
+  accounts: { account: string; amount: number }[];
 }
 
 export interface MarketSnapshot {
@@ -168,9 +187,12 @@ export interface MarketSnapshot {
   seq: number;
   minted: number;
   platform: number;
-  accounts: { account: string; balance: number }[];
-  listings: { listing_id: string; seller: string; intel_type: IntelType; intel_class: IntelClass | null; price: number; own_run_match: ('match' | 'mismatch')[]; listed_at: number; sales: number }[];
+  burned: number;
+  /** `locked`: stake bonded on listings and not slashed. */
+  accounts: { account: string; balance: number; locked: number; reputation: number }[];
+  listings: { listing_id: string; seller: string; intel_type: IntelType; intel_class: IntelClass | null; price: number; stake: number; own_run_match: ('match' | 'mismatch')[]; listed_at: number; sales: number; slashed: boolean }[];
   purchases: Purchase[];
+  slashes: { listing_id: string; buyer: string; refund: number; burned: number; at: number }[];
 }
 
 /** One account's door to the market: what a player, an agent's host or a sim bot is given. */
@@ -193,24 +215,33 @@ export class Broker {
 
   constructor(private readonly deps: BrokerDeps) {
     const c = deps.config ?? {};
-    this.cfg = { feeBps: c.feeBps ?? DEFAULT_CONFIG.feeBps, windowMs: c.windowMs ?? DEFAULT_CONFIG.windowMs, limits: { ...DEFAULT_CONFIG.limits, ...c.limits } };
+    this.cfg = {
+      feeBps: c.feeBps ?? DEFAULT_CONFIG.feeBps,
+      windowMs: c.windowMs ?? DEFAULT_CONFIG.windowMs,
+      limits: { ...DEFAULT_CONFIG.limits, ...c.limits },
+      trust: { ...DEFAULT_TRUST, ...c.trust, weights: { ...DEFAULT_TRUST.weights, ...c.trust?.weights } },
+    };
+    const t = this.cfg.trust;
     const positive = (n: number) => Number.isSafeInteger(n) && n > 0;
     if (!Ids.season.safeParse(deps.season_id).success) throw new Error('broker: season_id must be a season id');
     if (!Number.isSafeInteger(deps.closes_at) || deps.closes_at < 0) throw new Error('broker: closes_at must be a non-negative integer');
     if (!PublicKey.safeParse(deps.oracleKey).success) throw new Error('broker: oracleKey must be an Ed25519 public key');
     if (!Number.isInteger(this.cfg.feeBps) || this.cfg.feeBps < 0 || this.cfg.feeBps > 10_000) throw new Error('broker: feeBps must be an integer from 0 to 10000');
     if (!positive(this.cfg.windowMs) || !Object.values(this.cfg.limits).every(positive)) throw new Error('broker: windowMs and limits must be positive integers');
+    if (!Number.isInteger(t.minStakeBps) || t.minStakeBps < 0 || t.minStakeBps > 10_000) throw new Error('broker: trust.minStakeBps must be an integer from 0 to 10000');
+    if (!positive(t.halfLifeMs) || !Object.values(t.weights).every((w) => Number.isFinite(w) && w >= 0)) throw new Error('broker: trust.halfLifeMs must be a positive integer and weights non-negative');
     this.state = this.reload();
   }
 
   // ------------------------------------------------------------ trusted
 
-  /** Mints stub credits (host only). Once per `ref`: a retry after a crash never mints twice. */
+  /** Mints stub credits (host only), until the season closes. Once per `ref`: a retry after a crash never mints twice. */
   fund(account: string, amount: number, ref: string): { balance: number; replayed: boolean } {
     if (!PlayerId.safeParse(account).success) throw new MissionError('invalid_event', 'fund: account must be a player id');
     if (!Number.isSafeInteger(amount) || amount < 1 || amount > MAX_FUND) throw new MissionError('invalid_event', `fund: amount must be an integer from 1 to ${MAX_FUND}`);
     if (!FundRef.safeParse(ref).success) throw new MissionError('invalid_event', 'fund: bad ref');
     const prior = this.state.funds.get(ref);
+    if (!prior && this.deps.now() >= this.deps.closes_at) throw new MissionError('invalid_event', 'fund: the season has closed; its closing balances are final');
     if (prior) {
       if (prior.account !== account || prior.amount !== amount) throw new MissionError('invalid_event', `fund: ref ${ref} already used with other terms`);
       return { balance: this.balance(account), replayed: true };
@@ -243,24 +274,74 @@ export class Broker {
     const s = this.state;
     const sales = new Map<string, number>();
     for (const p of s.purchases.values()) sales.set(p.listing_id, (sales.get(p.listing_id) ?? 0) + 1);
+    const now = this.deps.now();
     return {
       season_id: s.season_id,
       seq: s.seq,
       minted: s.minted,
       platform: s.platform,
-      accounts: [...s.balances.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([account, balance]) => ({ account, balance })),
+      burned: s.burned,
+      accounts: [...s.balances.entries()]
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([account, balance]) => ({ account, balance, locked: this.locked(account), reputation: reputationOf(s, account, now, this.cfg.trust) })),
       listings: [...s.listings.values()].map((l) => ({
         listing_id: l.listing_id,
         seller: l.seller,
         intel_type: l.intel_type,
         intel_class: l.intel_class,
         price: l.price,
+        stake: l.stake,
         own_run_match: l.packets.map((x) => x.own_run_match),
         listed_at: l.listed_at,
         sales: sales.get(l.listing_id) ?? 0,
+        slashed: s.slashes.has(l.listing_id),
       })),
       purchases: [...s.purchases.values()].map((p) => ({ ...p })),
+      slashes: [...s.slashes.values()].map(({ listing_id, buyer, refund, burned, at }) => ({ listing_id, buyer, refund, burned, at })),
     };
+  }
+
+  /**
+   * The season's closing balances (host only), once it has closed: each account's balance plus
+   * its stakes still locked, which are released. Hand them to the next season's `carry`.
+   */
+  closing(): ClosingBalances {
+    if (this.deps.now() < this.deps.closes_at) throw new MissionError('invalid_event', 'closing: the season has not closed');
+    const accounts = new Set([...this.state.balances.keys(), ...[...this.state.locked.keys()].map((id) => this.state.listings.get(id)!.seller)]);
+    return {
+      season_id: this.deps.season_id,
+      accounts: [...accounts]
+        .sort()
+        .map((account) => ({ account, amount: this.balance(account) + this.locked(account) }))
+        .filter((a) => a.amount > 0),
+    };
+  }
+
+  /** Brings the previous season's closing balances in (host only). Once per season: the same balances again are a replay; any other season is refused. */
+  carry(closing: ClosingBalances): { replayed: boolean } {
+    const c = z.strictObject({ season_id: Ids.season, accounts: z.array(z.strictObject({ account: PlayerId, amount: z.int().min(1) })) }).safeParse(closing);
+    if (!c.success) throw new MissionError('invalid_event', 'carry: bad closing balances');
+    if (c.data.season_id === this.deps.season_id) throw new MissionError('invalid_event', 'carry: a season cannot carry into itself');
+    const prior = this.state.carried.get(c.data.season_id);
+    if (prior) {
+      if (JSON.stringify(prior) !== JSON.stringify(c.data.accounts)) throw new MissionError('invalid_event', `carry: ${c.data.season_id} already carried with other balances`);
+      return { replayed: true };
+    }
+    if (this.state.carried.size > 0) throw new MissionError('invalid_event', 'carry: this season already carries another season in');
+    this.commit({ type: 'carried', season_id: this.deps.season_id, at: this.deps.now(), from_season: c.data.season_id, accounts: c.data.accounts });
+    return { replayed: false };
+  }
+
+  /** A seller's reputation now (host only; buyers read it from the passport). */
+  reputation(account: string): number {
+    return reputationOf(this.state, account, this.deps.now(), this.cfg.trust);
+  }
+
+  /** Stake an account has bonded on listings and not lost. */
+  locked(account: string): number {
+    let n = 0;
+    for (const [id, stake] of this.state.locked) if (this.state.listings.get(id)!.seller === account) n += stake;
+    return n;
   }
 
   /** The door for one authenticated account. */
@@ -333,9 +414,13 @@ export class Broker {
     if (!held) return fail('unknown_attestation');
     if (held.owner !== seller) return fail('not_owner');
 
+    const { price, stake } = parsed.data;
     const listing_id = listingIdOf(packets.map(encodePacket));
     const existing = this.state.listings.get(listing_id);
-    if (existing) return existing.price === parsed.data.price ? { ok: true, listing: this.view(existing), replayed: true } : fail('already_listed');
+    if (existing) return existing.price === price && existing.stake === stake ? { ok: true, listing: this.view(existing, seller), replayed: true } : fail('already_listed');
+    const t = this.cfg.trust;
+    if (!t.stake && stake > 0) return fail('stake_disabled');
+    if (t.stake && stake < minStake(price, t.minStakeBps)) return fail('stake_below_minimum');
 
     const checked: { packet: PacketT; own_run_match: 'match' | 'mismatch' }[] = [];
     for (const [i, p] of packets.entries()) {
@@ -347,6 +432,7 @@ export class Broker {
     }
     const intel_class = classOf(first);
     if (this.state.slots.has(slotKey(first.attestation_ref, first.intel_type, intel_class))) return fail('already_listed');
+    if (this.balance(seller) < stake) return fail('insufficient_credits');
 
     checked.sort((a, b) => (packetId(a.packet) < packetId(b.packet) ? -1 : 1));
     this.commit({
@@ -358,10 +444,11 @@ export class Broker {
       attestation_ref: first.attestation_ref,
       intel_type: first.intel_type,
       intel_class,
-      price: parsed.data.price,
+      price,
+      stake,
       packets: checked,
     });
-    return { ok: true, listing: this.view(this.state.listings.get(listing_id)!), replayed: false };
+    return { ok: true, listing: this.view(this.state.listings.get(listing_id)!, seller), replayed: false };
   }
 
   /** Open listings, without the caller's own, ordered by listing id (not by when they were listed, which would group a seller's listings). */
@@ -375,8 +462,8 @@ export class Broker {
     if (at >= this.deps.closes_at) return this.reject('browse', account, at, 'season_closed');
     const { intel_type, intel_class, node_id } = q.data;
     const listings = [...this.state.listings.values()]
-      .filter((l) => l.seller !== account && (!intel_type || l.intel_type === intel_type) && (!intel_class || l.intel_class === intel_class))
-      .map((l) => this.view(l))
+      .filter((l) => l.seller !== account && !this.state.slashes.has(l.listing_id) && (!intel_type || l.intel_type === intel_type) && (!intel_class || l.intel_class === intel_class))
+      .map((l) => this.view(l, account))
       .filter((v) => !node_id || v.nodes.includes(node_id))
       .sort((a, b) => (a.listing_id < b.listing_id ? -1 : 1));
     return { ok: true, listings };
@@ -401,15 +488,20 @@ export class Broker {
     const l = this.state.listings.get(listing_id);
     if (!l) return fail('unknown_listing');
     if (l.seller === buyer) return fail('self_purchase');
+    if (this.state.slashes.has(listing_id)) return fail('listing_withdrawn');
     if (l.price > max_price) return fail('price_above_max');
     if (this.balance(buyer) < l.price) return fail('insufficient_credits');
-    this.commit({ type: 'bought', season_id: this.deps.season_id, at, listing_id, buyer, mission_id, price: l.price, fee: feeOf(l.price, this.cfg.feeBps) });
+    // The sale delivers a claim the seller's own oracle log contradicts: proven false (R3).
+    const refund = Math.min(l.stake, l.price);
+    const slash = this.cfg.trust.slashing && forged(l) ? { refund, burned: l.stake - refund } : null;
+    this.commit({ type: 'bought', season_id: this.deps.season_id, at, listing_id, buyer, mission_id, price: l.price, fee: feeOf(l.price, this.cfg.feeBps), slash });
     return this.receipt(this.state.purchases.get(purchaseKey(buyer, mission_id, listing_id))!, false);
   }
 
   // ------------------------------------------------------------ internals
 
-  private view(l: Listing): ListingView {
+  /** `viewer`: whose runs the passport leaves out, so a buyer cannot test a claim against their own run before paying. */
+  private view(l: Listing, viewer: string): ListingView {
     const nodes = new Set<string>();
     for (const { packet: p } of l.packets) if ('node_id' in p.body) nodes.add(p.body.node_id);
     return {
@@ -420,13 +512,19 @@ export class Broker {
       claim_count: l.packets.length,
       price: l.price,
       own_run_match: l.packets.some((x) => x.own_run_match === 'mismatch') ? 'mismatch' : 'match',
-      observed_at: coarse(this.state.attestations.get(l.attestation_ref)!.attestation.resolved_at),
+      observed_at: this.observedAt(l),
       listed_at: coarse(l.listed_at),
+      passport: this.cfg.trust.passport ? listingPassport(this.state, l, viewer, this.observedAt(l), this.deps.now(), this.cfg.trust) : null,
     };
+  }
+
+  private observedAt(l: Listing): number {
+    return coarse(this.state.attestations.get(l.attestation_ref)!.attestation.resolved_at);
   }
 
   private receipt(p: Purchase, replayed: boolean): Outcome<Receipt> {
     const l = this.state.listings.get(p.listing_id)!;
+    const slash = this.state.slashes.get(p.listing_id);
     return {
       ok: true,
       listing_id: p.listing_id,
@@ -434,8 +532,10 @@ export class Broker {
       price: p.price,
       fee: p.fee,
       balance: this.balance(p.buyer),
-      observed_at: this.view(l).observed_at,
+      observed_at: this.observedAt(l),
       packets: l.packets.map((x) => encodePacket(x.packet)),
+      passports: this.cfg.trust.passport ? packetPassports(this.state, l, p.buyer, this.observedAt(l), this.deps.now(), this.cfg.trust) : null,
+      refund: slash && slash.buyer === p.buyer && slash.mission_id === p.mission_id ? slash.refund : 0,
       replayed,
     };
   }
