@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "schema:gen": "UPDATE_SCHEMA=1 vitest run tests/protocol tests/intel/packet.test.ts"
+    "schema:gen": "UPDATE_SCHEMA=1 vitest run tests/protocol tests/intel/packet.test.ts",
+    "sim": "rolldown src/sim/cli.ts --platform node --format esm --file .sim/cli.mjs && node .sim/cli.mjs"
   },
   "dependencies": {
     "phaser": "4.2.1",
