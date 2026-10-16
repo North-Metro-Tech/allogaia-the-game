@@ -59,7 +59,7 @@ export const DEFAULT_SIM: Omit<SimConfig, 'seed'> = {
   buysPerDay: 2,
   reserve: 400,
   ignorePassport: 0.2,
-  minStakeBps: 2_500,
+  minStakeBps: 5_000,
   stakeSweepBps: [1_000, 2_500, 5_000, 10_000],
   phaseDay: 7,
 };

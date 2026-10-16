@@ -1,3 +1,4 @@
+import { HELIOS_DAY_MS } from '../../src/content/calendar';
 import { describe, expect, it } from 'vitest';
 import { falsify, isTrue, listPlans, makeAgents, makeTruth, PAYLOADS, truthKey } from '../../src/sim/bots';
 import { renderChart, renderReport } from '../../src/sim/report';
@@ -94,7 +95,7 @@ describe('the harness (NOR-508)', () => {
     // The refund is min(stake still standing, price): only a full-price stake held to the close makes every cheated buyer whole.
     expect(m('stake').buyer_loss).toBeGreaterThan(0);
     expect(runLayer({ ...SMALL, minStakeBps: 10_000, stakeReleaseMs: null }, layer('stake')).buyer_loss).toBe(0);
-    expect(runLayer({ ...SMALL, minStakeBps: 10_000 }, layer('stake')).buyer_loss).toBeGreaterThan(0); // released stakes refund nothing
+    expect(runLayer({ ...SMALL, minStakeBps: 10_000, stakeReleaseMs: HELIOS_DAY_MS }, layer('stake')).buyer_loss).toBeGreaterThan(0); // released stakes refund nothing
   });
 
   it('the passport cuts what buyers lose to forgeries', () => {

@@ -1,3 +1,4 @@
+import { DEFAULT_TRUST, minStake } from '../../src/broker/trust';
 import { describe, expect, it } from 'vitest';
 import { claimFact, listingDrafts, sealBundle } from '../../src/debrief/listing';
 import { renderFieldReport } from '../../src/debrief/report';
@@ -34,9 +35,11 @@ describe('from a run to a sale', () => {
     const draft = s.debrief.draft(MET, PLAYER)!;
     const bundles = listingDrafts(att, draft.claims.map(claimFact), { price: draft.ask_price, issued_at: s.clock.t, untrustedColour: 'Bring a mask.' });
     if (!bundles.ok) throw new Error(bundles.reason);
+    // A listing bonds at least the minimum stake (half the price by default), so the seller needs credits.
+    s.broker.fund(PLAYER, 100, 'opening:player');
     const seller = s.broker.client(PLAYER);
     for (const d of bundles.drafts) {
-      const listed = seller.list({ packets: sealBundle(d, att, playerKey.privateKey), price: d.price });
+      const listed = seller.list({ packets: sealBundle(d, att, playerKey.privateKey), price: d.price, stake: minStake(d.price, DEFAULT_TRUST.minStakeBps) });
       if (!listed.ok) throw new Error(listed.reason);
       expect(listed.listing.own_run_match).toBe('match');
     }
