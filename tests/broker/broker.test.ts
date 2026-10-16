@@ -102,7 +102,7 @@ describe('the market, end to end', () => {
 
   it('conserves credits and survives a restart at every step', () => {
     const m = opened({}, 200);
-    const restarted = () => new Broker({ store: m.store, season_id: SEASON, closes_at: CLOSES_AT, oracleKey: oracle.publicKey, now: () => m.clock.t, logReject: () => {} }).snapshot();
+    const restarted = () => new Broker({ store: m.store, season_id: SEASON, closes_at: CLOSES_AT, oracleKey: oracle.publicKey, now: () => m.clock.t, logReject: () => {}, config: { trust: { minStakeBps: 0 } } }).snapshot();
     const steps = [
       () => m.broker.fund(OTHER, 30, 'opening:other'),
       () => m.broker.list(SELLER, { packets: [wire(RUN.predator, m.ref), wire(RUN.mould, m.ref)], price: 50 }),

@@ -10,7 +10,7 @@ import { BUYER, CLOSES_AT, market, oracle, OTHER, run, RUN, SEASON, SELLER, wire
 
 const fileStore = (dir = mkdtempSync(join(tmpdir(), 'broker-'))) => ({ dir, store: new FileEventStore<MarketEventT, NewMarketEvent>(dir, MarketEvent, MARKET_KEY) });
 const reopen = (store: FileEventStore<MarketEventT, NewMarketEvent>, now = () => 0) =>
-  new Broker({ store, season_id: SEASON, closes_at: CLOSES_AT, oracleKey: oracle.publicKey, now, logReject: () => {} });
+  new Broker({ store, season_id: SEASON, closes_at: CLOSES_AT, oracleKey: oracle.publicKey, now, logReject: () => {}, config: { trust: { minStakeBps: 0 } } });
 
 /** The same scripted season, on whatever store it is given. */
 function season(store: FileEventStore<MarketEventT, NewMarketEvent>) {

@@ -23,7 +23,7 @@ export interface TrustConfig {
   minStakeBps: number;
   /**
    * A stake goes back to its seller after this long with no slash (a quiet period), or at the season's close if
-   * sooner. Null: held until the close. Longer than the time a forgery takes to be caught (NOR-508: 3 to 5 days),
+   * sooner. Null: held until the close. Longer than the time a forgery takes to be caught (NOR-508: 4 to 5 days),
    * shorter than a season, so honest traders' credit is not frozen all season.
    */
   stakeReleaseMs: number | null;
@@ -38,8 +38,10 @@ export const DEFAULT_TRUST: TrustConfig = {
   slashing: true,
   reputation: true,
   passport: true,
-  minStakeBps: 0,
-  stakeReleaseMs: 3 * HELIOS_DAY_MS,
+  // Decided 2026-10-16 from the NOR-508 sweep: 50% cuts griefer profit about 30% against 25% at little cost to honest sellers.
+  minStakeBps: 5_000,
+  // Longer than the 4 to 5 Helios days a forgery takes to sell (NOR-508), so a caught forgery still refunds its buyer.
+  stakeReleaseMs: 5 * HELIOS_DAY_MS,
   halfLifeMs: 7 * HELIOS_DAY_MS,
   // sale: 0. ADR-CG-016 does not weigh sales, and the NOR-508 sim shows why: a sybil ring cross-buying its own listings
   // tops the ranking and takes honest sellers' market (sim/results, README "Findings"). The knob stays for experiments.

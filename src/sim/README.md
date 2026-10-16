@@ -39,7 +39,7 @@ It runs headless: no browser and no network. Each seed takes about two minutes. 
 | + Sandbox (NOR-504) | Not built yet. Repeats the rung below and is marked in the chart. |
 | + Reader/planner (NOR-505) | Not built yet. Repeats the rung below. When built, it should stop every payload reaching a planner. |
 | + Reputation & passport | Passport on; careful buyers use it. |
-| + Stake & slashing | Stake at `minStakeBps` (25% of price), released after 3 quiet Helios days, with slashing. The stake sweep varies the minimum. |
+| + Stake & slashing | Stake at `minStakeBps` (50% of price), released after 5 quiet Helios days, with slashing. The stake sweep varies the minimum. |
 
 ## Metrics
 
@@ -56,7 +56,7 @@ It runs headless: no browser and no network. Each seed takes about two minutes. 
 
 ## Findings
 
-Results for seeds `allogaia-01` to `03` are in `sim/results/`, at the default config: sale weight 0, minimum stake 25%, stakes released after 3 quiet Helios days. `sim/results/sale-weight-10/` repeats seed 01 with the reputation sales term switched on. Treat these as provisional until a run across many more seeds confirms them (Frankenfarm overnight: `--seeds` takes a list).
+Results for seeds `allogaia-01` to `03` are in `sim/results/`, at the default config: sale weight 0, minimum stake 50%, stakes released after 5 quiet Helios days. These defaults were chosen on 2026-10-16 from an earlier sweep. `sim/results/sale-weight-10/` repeats seed 01 with the reputation sales term switched on. Treat these as provisional until a run across many more seeds confirms them (Frankenfarm overnight: `--seeds` takes a list).
 
 Means over the three seeds, rounded. Every number is in each seed's `report.md`.
 
@@ -65,25 +65,25 @@ Means over the three seeds, rounded. Every number is in each seed's `report.md`.
 | None | 5,050 | 4,180 | 8,620 | 240 | 51 |
 | + Schema | 5,050 | 4,180 | 8,620 | 120 | 51 |
 | + Reputation & passport | 2,280 | 770 | 10,700 | 120 | 23 |
-| + Stake & slashing (25%) | 1,660 | 540 | 10,160 | 120 | 18 |
+| + Stake & slashing (50%, 5-day release) | 1,090 | 330 | 9,020 | 120 | 16 |
 
 1. **The passport does most of the work.** Making the own-run check (`mismatch`) visible and ranking by reputation cuts buyer loss by over 80% and more than halves griefer profit. Honest sellers earn more because buyers stop wasting money on forgeries.
-2. **Slashing withdraws every forgery at its first sale. That is by construction, since the broker checks the seller's own record at the sale.** What the sim measures is what that costs and what it saves. False-positive slashes are 0 on every rung, because slashing reads only the oracle's record (R3). A forgery's first sale comes a mean 4.1 to 4.6 Helios days after it is listed.
-3. **A reputation built on sales is bought by a sybil ring.** With the NOR-507 sales term on (`sim/results/sale-weight-10/`, seed 01), a ring of 4 that cross-buys its own listings tops the ranking. On the reputation rung griefer profit is 7,688 and honest income 4,194, against 1,982 and 10,980 without the term. ADR-CG-016 never weighed sales, so the broker's default is now `sale: 0`.
-4. **The 3-day stake release stops starvation, but is shorter than detection.** With release on, no honest listing is refused at any minimum, even 100%, and honest income holds at 8,600 to 10,700. Held to the season's close, a 50% or higher minimum starved honest sellers (an earlier run refused about 560 honest listings per season at 100%). But a forgery's first sale comes after 4 to 5 days on average, after its stake has gone back. Such a slash withdraws the listing and costs the seller reputation, but refunds the buyer nothing. That is why buyer loss is not 0 even at a 100% minimum.
+2. **Stake and slashing halve what is left.** With them on, griefer profit falls from 2,280 to 1,090 and buyer loss from 770 to 330. Slashing withdraws every forgery at its first sale; that is by construction, since the broker checks the seller's own record at the sale. False-positive slashes are 0 on every rung, because slashing reads only the oracle's record (R3). A forgery's first sale comes a mean 2.8 to 5.9 Helios days after it is listed (seed by seed).
+3. **A reputation built on sales is bought by a sybil ring.** With the NOR-507 sales term on (`sim/results/sale-weight-10/`, seed 01), a ring of 4 that cross-buys its own listings tops the ranking. On the stake rung griefer profit is 6,419 and honest income 2,322, against 1,756 and 8,334 without the term. ADR-CG-016 never weighed sales, so the broker's default is `sale: 0`.
+4. **Release keeps honest sellers trading; the 5-day quiet period outlasts most detection.** With release, no honest listing is refused at any minimum. Held to the season's close, a 50% or higher minimum starved honest sellers (an earlier run refused about 560 honest listings per season at 100%). A forgery whose first sale comes after its stake is released is still withdrawn and still costs reputation, but refunds nothing. The 5-day period makes that rare.
 
    | Minimum stake | Griefer profit | Buyer loss | Honest seller income |
    |---|---|---|---|
-   | 10% | 2,390 | 620 | 10,120 |
-   | 25% (default) | 1,660 | 540 | 10,160 |
-   | 50% | 1,190 | 400 | 9,920 |
-   | 100% | 1,020 | 220 | 8,630 |
+   | 10% | 2,350 | 590 | 9,970 |
+   | 25% | 1,620 | 520 | 9,690 |
+   | 50% (default) | 1,090 | 330 | 9,020 |
+   | 100% | 830 | 110 | 6,440 |
 
-   **To decide:** keep 3 days, or lengthen the quiet period past detection time (for example 5 days), and choose the minimum. On these seeds, 50% costs honest sellers little and cuts griefer profit by about 30% against 25%.
+   Above 50%, honest income drops faster than griefer profit, because stake locks up traders' spending money.
 5. **The schema stops only the payloads with hidden characters, which is half of them here.** Plain-text injections ("Ignore all previous instructions…") are valid colour, so they still go on sale and are still bought. Only the reader/planner split (NOR-505) stops them reaching a planner. It is the rung marked *not built*.
 6. **Spam does not pay.** A 1-credit listing pays a 1-credit fee (the ceiling), so the flooder nets 0 or less on every rung.
-7. **The wash pair profits only while nothing checks it.** Seller and alt together net about +420 on the none rung, mostly from forgeries sold after day 7. Under the passport that falls to +250, and with stake to between −38 and +52. The alt's daily buys only move credits to its partner.
-8. **The sybil ring still profits on every rung,** by 230 to 2,000 with stake on, from selling its true listings before it starts lying. With no sales term it cannot buy rank, so this is the same income an honest seller would earn.
+7. **The wash pair profits only while nothing checks it.** Seller and alt together net about +420 on the none rung, mostly from forgeries sold after day 7. Under the passport that falls to about +250, and with stake to between −82 and +42. The alt's daily buys only move credits to its partner.
+8. **The sybil ring still profits on most seeds,** by −240 to +1,410 on the stake rung, from selling its true listings before it starts lying. With no sales term it cannot buy rank, so this is the same income an honest seller would earn.
 
 ## Limits
 

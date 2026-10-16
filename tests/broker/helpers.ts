@@ -41,7 +41,9 @@ export function market(over: Partial<BrokerDeps> = {}) {
   const clock = { t: RESOLVED_AT + 60_000 };
   const rejects: RejectEntry[] = [];
   const store: EventStore<MarketEventT, NewMarketEvent> = over.store ?? new MemoryEventStore<MarketEventT, NewMarketEvent>(MarketEvent);
-  const broker = new Broker({ store, season_id: SEASON, closes_at: CLOSES_AT, oracleKey: oracle.publicKey, now: () => clock.t, logReject: (e) => rejects.push(e), ...over });
+  // These tests are about other rules: no stake minimum unless a test sets one (trust.test.ts tests stake).
+  const config = { ...over.config, trust: { minStakeBps: 0, ...over.config?.trust } };
+  const broker = new Broker({ store, season_id: SEASON, closes_at: CLOSES_AT, oracleKey: oracle.publicKey, now: () => clock.t, logReject: (e) => rejects.push(e), ...over, config });
   return { broker, store, clock, rejects, events: () => store.read(SEASON) };
 }
 
