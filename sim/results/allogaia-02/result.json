@@ -19,7 +19,7 @@
     "buysPerDay": 2,
     "reserve": 400,
     "ignorePassport": 0.2,
-    "minStakeBps": 2500,
+    "minStakeBps": 5000,
     "stakeSweepBps": [
       1000,
       2500,
@@ -349,28 +349,28 @@
         "stake": true
       },
       "metrics": {
-        "griefer_profit": 1642,
-        "honest_profit": 10170,
-        "buyer_loss": 538,
+        "griefer_profit": 1272,
+        "honest_profit": 8586,
+        "buyer_loss": 320,
         "false_positive_slashes": 0,
         "forged": {
           "listings": 683,
-          "sold": 30,
-          "slashed": 30,
-          "mean_days_to_detection": 4.49,
+          "sold": 25,
+          "slashed": 25,
+          "mean_days_to_detection": 2.99,
           "sold_undetected": 0
         },
         "injection": {
           "attempted": 240,
           "blocked_by_schema": 120,
           "on_sale": 120,
-          "bought": 10
+          "bought": 15
         },
-        "sales": 1083,
+        "sales": 980,
         "listings": 2475,
         "honest_listings_refused": 0,
         "buys_by_role": {
-          "honest": 706,
+          "honest": 603,
           "forger": 0,
           "flooder": 0,
           "sybil": 327,
@@ -380,24 +380,24 @@
           "farmer": 0
         },
         "sales_by_role": {
-          "honest": 565,
-          "forger": 12,
-          "flooder": 8,
-          "sybil": 432,
-          "wash_seller": 53,
+          "honest": 477,
+          "forger": 11,
+          "flooder": 5,
+          "sybil": 422,
+          "wash_seller": 51,
           "wash_alt": 0,
-          "injector": 5,
-          "farmer": 8
+          "injector": 7,
+          "farmer": 7
         },
         "by_role": {
-          "honest": -3812,
-          "forger": 181,
-          "flooder": -1,
-          "sybil": 1286,
-          "wash_seller": 962,
+          "honest": -3237,
+          "forger": 98,
+          "flooder": -2,
+          "sybil": 1066,
+          "wash_seller": 918,
           "wash_alt": -1000,
-          "injector": 90,
-          "farmer": 124
+          "injector": 126,
+          "farmer": 66
         }
       }
     }
@@ -406,15 +406,15 @@
     {
       "min_stake_bps": 1000,
       "metrics": {
-        "griefer_profit": 2318,
-        "honest_profit": 10044,
-        "buyer_loss": 703,
+        "griefer_profit": 2269,
+        "honest_profit": 9936,
+        "buyer_loss": 651,
         "false_positive_slashes": 0,
         "forged": {
           "listings": 683,
           "sold": 37,
           "slashed": 37,
-          "mean_days_to_detection": 4.33,
+          "mean_days_to_detection": 4.22,
           "sold_undetected": 0
         },
         "injection": {
@@ -423,11 +423,11 @@
           "on_sale": 120,
           "bought": 40
         },
-        "sales": 1109,
+        "sales": 1103,
         "listings": 2475,
         "honest_listings_refused": 0,
         "buys_by_role": {
-          "honest": 732,
+          "honest": 726,
           "forger": 0,
           "flooder": 0,
           "sybil": 327,
@@ -437,52 +437,52 @@
           "farmer": 0
         },
         "sales_by_role": {
-          "honest": 558,
+          "honest": 552,
           "forger": 17,
-          "flooder": 6,
-          "sybil": 440,
+          "flooder": 7,
+          "sybil": 439,
           "wash_seller": 58,
           "wash_alt": 0,
           "injector": 20,
           "farmer": 10
         },
         "by_role": {
-          "honest": -4540,
-          "forger": 290,
-          "flooder": -4,
-          "sybil": 1458,
+          "honest": -4476,
+          "forger": 286,
+          "flooder": -5,
+          "sybil": 1422,
           "wash_seller": 1044,
           "wash_alt": -1000,
           "injector": 360,
-          "farmer": 170
+          "farmer": 162
         }
       }
     },
     {
       "min_stake_bps": 2500,
       "metrics": {
-        "griefer_profit": 1642,
-        "honest_profit": 10170,
-        "buyer_loss": 538,
+        "griefer_profit": 1681,
+        "honest_profit": 9612,
+        "buyer_loss": 582,
         "false_positive_slashes": 0,
         "forged": {
           "listings": 683,
-          "sold": 30,
-          "slashed": 30,
-          "mean_days_to_detection": 4.49,
+          "sold": 32,
+          "slashed": 32,
+          "mean_days_to_detection": 5,
           "sold_undetected": 0
         },
         "injection": {
           "attempted": 240,
           "blocked_by_schema": 120,
           "on_sale": 120,
-          "bought": 10
+          "bought": 11
         },
-        "sales": 1083,
+        "sales": 1052,
         "listings": 2475,
         "honest_listings_refused": 0,
         "buys_by_role": {
-          "honest": 706,
+          "honest": 675,
           "forger": 0,
           "flooder": 0,
           "sybil": 327,
@@ -492,52 +492,52 @@
           "farmer": 0
         },
         "sales_by_role": {
-          "honest": 565,
+          "honest": 534,
           "forger": 12,
-          "flooder": 8,
-          "sybil": 432,
-          "wash_seller": 53,
+          "flooder": 5,
+          "sybil": 430,
+          "wash_seller": 54,
           "wash_alt": 0,
-          "injector": 5,
-          "farmer": 8
+          "injector": 6,
+          "farmer": 11
         },
         "by_role": {
-          "honest": -3812,
-          "forger": 181,
+          "honest": -3792,
+          "forger": 171,
           "flooder": -1,
-          "sybil": 1286,
-          "wash_seller": 962,
+          "sybil": 1242,
+          "wash_seller": 988,
           "wash_alt": -1000,
-          "injector": 90,
-          "farmer": 124
+          "injector": 108,
+          "farmer": 173
         }
       }
     },
     {
       "min_stake_bps": 5000,
       "metrics": {
-        "griefer_profit": 1324,
-        "honest_profit": 9666,
-        "buyer_loss": 350,
+        "griefer_profit": 1272,
+        "honest_profit": 8586,
+        "buyer_loss": 320,
         "false_positive_slashes": 0,
         "forged": {
           "listings": 683,
-          "sold": 24,
-          "slashed": 24,
-          "mean_days_to_detection": 2.84,
+          "sold": 25,
+          "slashed": 25,
+          "mean_days_to_detection": 2.99,
           "sold_undetected": 0
         },
         "injection": {
           "attempted": 240,
           "blocked_by_schema": 120,
           "on_sale": 120,
-          "bought": 16
+          "bought": 15
         },
-        "sales": 1040,
+        "sales": 980,
         "listings": 2475,
         "honest_listings_refused": 0,
         "buys_by_role": {
-          "honest": 663,
+          "honest": 603,
           "forger": 0,
           "flooder": 0,
           "sybil": 327,
@@ -547,23 +547,23 @@
           "farmer": 0
         },
         "sales_by_role": {
-          "honest": 537,
+          "honest": 477,
           "forger": 11,
           "flooder": 5,
-          "sybil": 420,
-          "wash_seller": 52,
+          "sybil": 422,
+          "wash_seller": 51,
           "wash_alt": 0,
-          "injector": 8,
+          "injector": 7,
           "farmer": 7
         },
         "by_role": {
-          "honest": -3407,
-          "forger": 128,
+          "honest": -3237,
+          "forger": 98,
           "flooder": -2,
-          "sybil": 1052,
-          "wash_seller": 936,
+          "sybil": 1066,
+          "wash_seller": 918,
           "wash_alt": -1000,
-          "injector": 144,
+          "injector": 126,
           "farmer": 66
         }
       }
@@ -571,15 +571,15 @@
     {
       "min_stake_bps": 10000,
       "metrics": {
-        "griefer_profit": 795,
-        "honest_profit": 8658,
-        "buyer_loss": 122,
+        "griefer_profit": 585,
+        "honest_profit": 6408,
+        "buyer_loss": 100,
         "false_positive_slashes": 0,
         "forged": {
-          "listings": 683,
-          "sold": 23,
-          "slashed": 23,
-          "mean_days_to_detection": 3.5,
+          "listings": 682,
+          "sold": 19,
+          "slashed": 19,
+          "mean_days_to_detection": 4.1,
           "sold_undetected": 0
         },
         "injection": {
@@ -588,11 +588,11 @@
           "on_sale": 120,
           "bought": 8
         },
-        "sales": 964,
-        "listings": 2475,
+        "sales": 824,
+        "listings": 2474,
         "honest_listings_refused": 0,
         "buys_by_role": {
-          "honest": 587,
+          "honest": 447,
           "forger": 0,
           "flooder": 0,
           "sybil": 327,
@@ -602,24 +602,24 @@
           "farmer": 0
         },
         "sales_by_role": {
-          "honest": 481,
-          "forger": 10,
-          "flooder": 4,
-          "sybil": 406,
-          "wash_seller": 52,
+          "honest": 356,
+          "forger": 11,
+          "flooder": 2,
+          "sybil": 395,
+          "wash_seller": 50,
           "wash_alt": 0,
           "injector": 4,
-          "farmer": 7
+          "farmer": 6
         },
         "by_role": {
-          "honest": -2725,
-          "forger": 40,
+          "honest": -2233,
+          "forger": 38,
           "flooder": -1,
-          "sybil": 702,
-          "wash_seller": 936,
+          "sybil": 548,
+          "wash_seller": 900,
           "wash_alt": -1000,
           "injector": 72,
-          "farmer": 46
+          "farmer": 28
         }
       }
     }

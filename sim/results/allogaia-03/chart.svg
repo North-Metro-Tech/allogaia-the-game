@@ -43,9 +43,9 @@
 <rect class="b2" x="585.9999999999999" y="132.9104" width="22" height="175.0896" rx="2"><title>+ Reputation &amp; passport: Honest seller income 10422</title></rect>
 <text class="l" x="573.9999999999999" y="326" text-anchor="middle">+ Reputation &amp;</text>
 <text class="l" x="573.9999999999999" y="339" text-anchor="middle">passport</text>
-<rect class="b0" x="651.3333333333333" y="292.6784" width="22" height="15.32159999999999" rx="2"><title>+ Stake &amp; slashing: Griefer profit 912</title></rect>
-<rect class="b1" x="675.3333333333333" y="299.8856" width="22" height="8.11439999999999" rx="2"><title>+ Stake &amp; slashing: Buyer loss 483</title></rect>
-<rect class="b2" x="699.3333333333333" y="122.9312" width="22" height="185.0688" rx="2"><title>+ Stake &amp; slashing: Honest seller income 11016</title></rect>
+<rect class="b0" x="651.3333333333333" y="304.0856" width="22" height="3.9144000000000005" rx="2"><title>+ Stake &amp; slashing: Griefer profit 233</title></rect>
+<rect class="b1" x="675.3333333333333" y="302.3888" width="22" height="5.611199999999997" rx="2"><title>+ Stake &amp; slashing: Buyer loss 334</title></rect>
+<rect class="b2" x="699.3333333333333" y="137.74880000000002" width="22" height="170.25119999999998" rx="2"><title>+ Stake &amp; slashing: Honest seller income 10134</title></rect>
 <text class="l" x="687.3333333333333" y="326" text-anchor="middle">+ Stake &amp;</text>
 <text class="l" x="687.3333333333333" y="339" text-anchor="middle">slashing</text>
 <text class="l" x="16" y="46">credits</text>
